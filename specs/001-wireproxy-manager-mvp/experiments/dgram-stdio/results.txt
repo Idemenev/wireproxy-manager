@@ -1,0 +1,146 @@
+macOS 27.2.1, arm64
+swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+go version go1.27.4 darwin/arm64
+
+
+== C1. Обычная работа: 20 записей, родитель читает ==
+child: exit code 0
+received: 20 datagrams, sizes 74…75 B
+  DEBUG: 2026/11/29 23:56:39 peer(AbCd…WxYz) - Sending keepalive packe… (74 B)
+  DEBUG: 2026/11/29 23:56:39 peer(AbCd…WxYz) - Sending keepalive packe… (74 B)
+  DEBUG: 2026/11/29 23:56:39 peer(AbCd…WxYz) - Sending keepalive packe… (74 B)
+recv after child exit returns: ECONNRESET
+parent open descriptors: before 4, after 4 (1 launch)
+child report: attempted 20, ok 20, errors none, first errors none, first error at write 0, longest write 0.11 ms, all writes 0.7 ms, finished: completed
+
+== C2. Корректная остановка по SIGINT через 1 секунду ==
+child: exit code 0
+received: 20 datagrams, sizes 74…75 B
+  DEBUG: 2026/11/29 23:56:39 peer(AbCd…WxYz) - Sending keepalive packe… (74 B)
+recv after child exit returns: ECONNRESET
+parent open descriptors: before 4, after 4 (1 launch)
+child report: attempted 20, ok 20, errors none, first errors none, first error at write 0, longest write 0.06 ms, all writes 0.6 ms, finished: signal: interrupt
+
+== C3. Приёмный буфер заполнен, родитель не читает, буферы по умолчанию: 1000 записей по 100 байт ==
+child: exit code 0
+received: 32 datagrams, sizes 100…100 B
+recv after child exit returns: ECONNRESET
+parent open descriptors: before 4, after 4 (1 launch)
+child report: attempted 1000, ok 32, errors {'ENOBUFS': 968}, first errors ['ENOBUFS', 'ENOBUFS', 'ENOBUFS', 'ENOBUFS'], first error at write 33, longest write 0.01 ms, all writes 0.0 ms, finished: completed
+
+== C4. То же с приёмным буфером 4 МиБ: 60000 записей по 100 байт ==
+child: exit code 0
+received: 32768 datagrams, sizes 100…100 B
+recv after child exit returns: ECONNRESET
+parent open descriptors: before 4, after 4 (1 launch)
+child report: attempted 60000, ok 32768, errors {'ENOBUFS': 27232}, first errors ['ENOBUFS', 'ENOBUFS', 'ENOBUFS', 'ENOBUFS'], first error at write 32769, longest write 0.04 ms, all writes 2.0 ms, finished: completed
+
+== C5. Приёмный буфер заполнен, дескриптор дочернего процесса неблокирующий: 1000 записей ==
+child: exit code 0
+received: 32 datagrams, sizes 100…100 B
+recv after child exit returns: ECONNRESET
+parent open descriptors: before 4, after 4 (1 launch)
+child report: attempted 1000, ok 32, errors {'ENOBUFS': 968}, first errors ['ENOBUFS', 'ENOBUFS', 'ENOBUFS', 'ENOBUFS'], first error at write 33, longest write 0.01 ms, all writes 0.0 ms, finished: completed
+
+== C6. Размер датаграммы, буфер отправки по умолчанию: записи 100, 2048, 2049, 3000, 100 байт ==
+child: exit code 0
+received: 3 datagrams, sizes 100…2048 B
+  line 000001 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… (100 B)
+  line 000002 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… (2048 B)
+  line 000005 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… (100 B)
+recv after child exit returns: ECONNRESET
+parent open descriptors: before 4, after 4 (1 launch)
+child report: attempted 5, ok 3, errors {'EMSGSIZE': 2}, first errors ['EMSGSIZE', 'EMSGSIZE'], first error at write 3, longest write 0.01 ms, all writes 0.0 ms, finished: completed
+
+== C7. Размер датаграммы, буфер отправки 131072: записи 100, 65536, 131072, 131073, 200000, 100 байт ==
+child: exit code 0
+received: 4 datagrams, sizes 100…131072 B
+  line 000001 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… (100 B)
+  line 000002 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… (65536 B)
+  line 000003 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… (131072 B)
+  line 000006 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx… (100 B)
+recv after child exit returns: ECONNRESET
+parent open descriptors: before 4, after 4 (1 launch)
+child report: attempted 6, ok 4, errors {'EMSGSIZE': 2}, first errors ['EMSGSIZE', 'EMSGSIZE'], first error at write 4, longest write 0.02 ms, all writes 0.0 ms, finished: completed
+
+== C8. Строка, записанная тремя вызовами Write ==
+child: exit code 0
+received: 3 datagrams, sizes 12…21 B
+  panic: fragment one,  (21 B)
+  fragment two,  (14 B)
+  end of line\n (12 B)
+recv after child exit returns: ECONNRESET
+parent open descriptors: before 4, after 4 (1 launch)
+child report: attempted 3, ok 3, errors none, first errors none, first error at write 0, longest write 0.01 ms, all writes 0.0 ms, finished: completed
+
+== C9. Родитель жив, но закрыл свой конец сокета; через 1,5 секунды SIGINT ==
+child: exit code 0
+parent open descriptors: before 4, after 4 (1 launch)
+child report: attempted 30, ok 10, errors {'ECONNRESET': 1, 'EDESTADDRREQ': 19}, first errors ['ECONNRESET', 'EDESTADDRREQ', 'EDESTADDRREQ', 'EDESTADDRREQ'], first error at write 11, longest write 0.12 ms, all writes 0.9 ms, finished: signal: interrupt
+
+== C10. Аварийное завершение родителя (SIGKILL самому себе) ==
+parent exit status: 137 (137 = SIGKILL)
+через 2 с после гибели родителя: дочерний процесс 34017 жив, его родитель теперь PID 1
+child report: attempted 41, ok 1, errors {'ECONNRESET': 1, 'EDESTADDRREQ': 39}, first errors ['ECONNRESET', 'EDESTADDRREQ', 'EDESTADDRREQ', 'EDESTADDRREQ'], first error at write 2, longest write 0.14 ms, all writes 1.0 ms, finished: not finished
+ещё через 1 с:
+child report: attempted 61, ok 1, errors {'ECONNRESET': 1, 'EDESTADDRREQ': 59}, first errors ['ECONNRESET', 'EDESTADDRREQ', 'EDESTADDRREQ', 'EDESTADDRREQ'], first error at write 2, longest write 0.14 ms, all writes 1.5 ms, finished: not finished
+после SIGINT: процесс завершился
+child report: attempted 64, ok 1, errors {'ECONNRESET': 1, 'EDESTADDRREQ': 62}, first errors ['ECONNRESET', 'EDESTADDRREQ', 'EDESTADDRREQ', 'EDESTADDRREQ'], first error at write 2, longest write 0.14 ms, all writes 1.5 ms, finished: signal: interrupt
+
+== C11. Дескрипторы дочернего процесса: датаграммный сокет ==
+child: exit code 0
+received: 0 datagrams, sizes 0…0 B
+recv after child exit returns: ECONNRESET
+parent open descriptors: before 4, after 4 (1 launch)
+child report: attempted 0, ok 0, errors none, first errors none, first error at write 0, longest write 0.00 ms, all writes 0.0 ms, finished: completed
+child descriptors: 0:chardev 1:socket 2:socket 3:pipe 4:pipe 5:other 6:other
+
+== C12. Дескрипторы дочернего процесса: обычный канал (контроль) ==
+child: exit code 0
+received: 0 datagrams, sizes 0…0 B
+recv after child exit returns: n/a
+parent open descriptors: before 4, after 5 (1 launch)
+child report: attempted 0, ok 0, errors none, first errors none, first error at write 0, longest write 0.00 ms, all writes 0.0 ms, finished: completed
+child descriptors: 0:chardev 1:pipe 2:pipe 3:pipe 4:pipe 5:other 6:other
+
+== C13. Утечка дескрипторов у родителя: 200 запусков подряд ==
+child: exit code 0
+received: 3 datagrams, sizes 100…100 B
+recv after child exit returns: ECONNRESET
+parent open descriptors: before 4, after 4 (200 launches)
+
+== C17. Нагрузка: 200000 записей по 100 байт подряд, родитель читает раз в 10 мс ==
+child: exit code 0
+received: 200000 datagrams, sizes 100…100 B
+recv after child exit returns: EAGAIN
+parent open descriptors: before 4, after 4 (1 launch)
+child report: attempted 200000, ok 200000, errors none, first errors none, first error at write 0, longest write 0.07 ms, all writes 17.5 ms, finished: completed
+
+== C18. Принудительная остановка: дочерний процесс получает SIGKILL от эксперимента ==
+child: signal 9
+received: 10 datagrams, sizes 74…75 B
+recv after child exit returns: ECONNRESET
+parent open descriptors: before 4, after 4 (1 launch)
+
+== C14. Эталонный бинарник: несуществующий путь конфигурации ==
+child: exit code 1
+received: 1 datagrams, sizes 79…79 B
+  2026/11/29 23:57:05 open /nonexistent-dir/none.conf: no such file or d… (79 B)
+recv after child exit returns: ECONNRESET
+parent open descriptors: before 4, after 4 (1 launch)
+
+== C15. Эталонный бинарник: проверка публичного примера конфигурации, поданного через stdin ==
+child: exit code 0
+received: 1 datagrams, sizes 10…10 B
+  Config OK\n (10 B)
+recv after child exit returns: ECONNRESET
+parent open descriptors: before 4, after 4 (1 launch)
+
+== C16. Эталонный бинарник: приёмная очередь заполнена до запуска, родитель не читает ==
+receive queue prefilled with 32 datagrams, then ENOBUFS
+child: exit code 1
+received: 32 datagrams, sizes 100…100 B
+recv after child exit returns: ECONNRESET
+parent open descriptors: before 4, after 4 (1 launch)
+
+leftover test processes: 0

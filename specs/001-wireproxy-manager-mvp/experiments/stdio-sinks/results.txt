@@ -1,0 +1,65 @@
+macOS 27.2.1, arm64, Python 3.9.6
+
+##### 01_sinks.py
+== E1. capacity before a write would block ==
+  chunk      1 B: anonymous pipe 65536 B, FIFO 8192 B
+  chunk    100 B: anonymous pipe 65500 B, FIFO 8100 B
+  chunk    512 B: anonymous pipe 65536 B, FIFO 8192 B
+  chunk   4096 B: anonymous pipe 65536 B, FIFO 8192 B
+  chunk  16384 B: anonymous pipe 65536 B, FIFO 8192 B
+  chunk  65536 B: anonymous pipe 65536 B, FIFO 8192 B
+== E2. FIFO semantics ==
+  write-only end, reader closed: EPIPE (SIGPIPE would be raised)
+  read-write end, no other reader: wrote 21 B without error
+  new reader opened later reads: b'kept while no reader\n'
+== E3. reference binary, stderr is a pipe whose reader is closed ==
+  SIGPIPE default: signal 13 (SIGPIPE)
+  SIGPIPE ignored by parent: signal 13 (SIGPIPE)
+  control, reader alive: exit code 1; output: b'2026/11/29 23:58:02 open /nonexistent-dir/none.conf: no such file or directory\n'
+== E4. reference binary, stderr is a FIFO opened read-write, no reader ==
+  result: exit code 1
+  reader opened afterwards gets: b'2026/11/29 23:58:02 open /nonexistent-dir/none.conf: no such file or directory\n'
+== E6. reference binary, stderr is a full FIFO (blocking write) ==
+  FIFO pre-filled with 8100 B; after 3 s: exit code 1
+  after a reader drained 8179 B: exit code 1, blocked for 0.0 s
+== E5. unix datagram socketpair ==
+  SO_SNDBUF 2048 B, SO_RCVBUF 4096 B
+  receiver not reading: 32 datagrams of 100 B accepted, then ENOBUFS
+  one datagram of 2048 B: ok
+  one datagram of 2049 B: EMSGSIZE
+  one datagram of 8192 B: EMSGSIZE
+  one datagram of 65536 B: EMSGSIZE
+  peer closed: send fails with ECONNRESET
+  reference binary, stderr is a datagram socket with closed peer: exit code 1
+  reference binary, datagram socket with live peer: exit code 1; datagrams: [b'2026/11/29 23:58:02 open /nonexistent-dir/none.conf: no such file or directory\n']
+== E7. unix stream socketpair with closed peer ==
+  reference binary: signal 13 (SIGPIPE)
+temp dir removed
+
+##### 02_full_fifo_and_dgram.py
+== E6b. reference binary, stderr is a completely full FIFO ==
+  FIFO filled with 8192 B
+  after 3 s: still running, blocked in write
+  reader drained 8271 B; process then finished with exit code 1 after 0.01 s
+== E8. blocking datagram socket, receiver alive but not reading ==
+  blocking mode: 32 sends ok, then ENOBUFS
+== E8b. reference binary, blocking datagram socket whose receive queue is full ==
+  queue filled with 32 datagrams (ENOBUFS)
+  result: exit code 1
+== E9. raising datagram socket buffers ==
+  SO_SNDBUF requested 69632: now 69632
+  SO_SNDBUF requested 131072: now 131072
+  SO_RCVBUF requested 1048576: now 1048576
+  SO_RCVBUF requested 4194304: now 4194304
+  one datagram of 65536 B: ok, received 65536 B
+  one datagram of 70000 B: ok, received 70000 B
+  receiver not reading: 32768 datagrams of 100 B queued, then ENOBUFS
+== E10. after the peer of a datagram socket is gone, repeated writes ==
+  three consecutive sends: ['ECONNRESET', 'EDESTADDRREQ', 'EDESTADDRREQ']
+temp dir removed
+
+##### 03_nonblocking_fifo.py
+== E11. reference binary, stderr is a completely full FIFO in non-blocking mode ==
+FIFO filled with 8192 B; O_NONBLOCK set on the descriptor given to the child: True
+result: still running after 3 s (goroutine parked waiting for the FIFO to become writable)
+after draining 8192 B: exit code 1
