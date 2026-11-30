@@ -1,0 +1,33 @@
+macOS 27.2.1, arm64, Mac14,5
+swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+
+== M-01. Учётные данные из окружения работающего процесса ==
+U1. process is running, parent pid: 1
+U2. values read from the process environment equal the values passed: user True, password True
+U3. proxy with the values read from the process: accepted
+U4. proxy with a different password, as if taken from a changed configuration: rejected
+U5. variable that was not passed: ERROR variable not found among 5 environment entries
+U6. password in the process arguments: False
+leftover test process: none
+
+== M-05. Источники измерений ==
+G1. Счётчик максимума physical footprint за время жизни процесса
+footprint before 1 MB, while holding 200 MB 201 MB, after release 1 MB
+  lifetime maximum after release 201 MB
+G2. Контрольная нагрузка известной величины и значение по proc_pid_rusage за 5 секунд
+  load 0% of one core: measured 0.1%
+  load 50% of one core: measured 47.7%
+  load 100% of one core: measured 99.8%
+G3. Память и время работы: proc_pid_rusage и системные утилиты
+  process holding 150 MB: proc_pid_rusage 158 MB, top 158 MB, difference 0.0%
+  uptime: from the process start time 4.8 s, ps etime 4 s
+
+== M-03. Наблюдение за обменом процесса по типу интерфейса ==
+W1. Пять кратковременных соединений только с loopback, наблюдение за loopback:
+  rows 5, bytes in 10, bytes out 50
+W2. То же, наблюдение за внешними интерфейсами:
+  rows 0, bytes in 0, bytes out 0
+W3. Контроль: пять датаграмм на шлюз локальной сети, наблюдение за внешними интерфейсами:
+  rows 5, bytes in 0, bytes out 5
+W4. То же, наблюдение за loopback:
+  rows 0, bytes in 0, bytes out 0

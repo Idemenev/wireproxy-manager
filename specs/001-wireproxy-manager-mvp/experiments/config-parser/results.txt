@@ -1,0 +1,135 @@
+macOS 27.2.1, arm64
+python 3.9.6
+reference binary: abdf5f5ed787793195cf98249098577c7e28632bed01305f0a196c97023606e9
+
+== P1. Что режим проверки (-n) принимает, не запуская: адреса локальных сервисов ==
+  loopback address: Config OK
+  no BindAddress at all: Config OK
+  empty BindAddress: Config OK
+  no host, only port: Config OK
+  all interfaces: Config OK
+  host name: Config OK
+  named port: Config OK
+  not an address: Config OK
+  http without BindAddress: Config OK
+  TCPClientTunnel without BindAddress: Config OK
+  UDPProxyTunnel without BindAddress: Config OK
+  unknown section with an address: Config OK
+  no proxy sections: Config OK
+
+== P2. Какое значение берёт рабочий режим: искусственный туннель, только loopback ==
+  baseline:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341']; UDP ['*:58018']
+  key repeated, two different ports:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341']; UDP ['*:62507']
+  section repeated:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341', '127.0.0.1:25342']; UDP ['*:53491']
+  upper-case section, lower-case key:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341']; UDP ['*:49324']
+  non-ASCII letter in the section name (KELVIN SIGN):
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341']; UDP ['*:62198']
+  colon as the delimiter:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341']; UDP ['*:58335']
+  line continuation swallows the next line:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25342']; UDP ['*:60210']
+  inline comment with ';':
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341']; UDP ['*:50472']
+  inline comment with '#', no space:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341']; UDP ['*:64379']
+  double quotes:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341']; UDP ['*:51212']
+  backquotes:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341']; UDP ['*:53013']
+  value from the environment:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25342']; UDP ['*:61662']
+  environment variable not set:
+      -n: error: BindAddress references unset environment variable $WPM_TEST_ADDR
+      run: exited with code 1: BindAddress references unset environment variable $WPM_TEST_ADDR
+  spaces around the section name and before the key:
+      -n: Config OK
+      run: TCP listen none; UDP ['*:60586']
+  host name localhost:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341']; UDP ['*:53541']
+  short form 127.1:
+      -n: Config OK
+      run: exited with code 1: listen tcp: lookup 127.1: no such host
+  leading zero in an octet:
+      -n: Config OK
+      run: exited with code 1: listen tcp: lookup 127.0.0.01: no such host
+  IPv6 loopback:
+      -n: Config OK
+      run: TCP listen ['[::1]:25341']; UDP ['*:63260']
+  IPv4-mapped IPv6:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341']; UDP ['*:58670']
+  port 0:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:56850']; UDP ['*:51655']
+  http, TCPClientTunnel and UDPProxyTunnel:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341', '127.0.0.1:25342']; UDP ['*:59696', '127.0.0.1:25343']
+  Windows line endings:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341']; UDP ['*:54052']
+  byte order mark at the start:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341']; UDP ['*:50305']
+
+== P3. Связанный файл WGConfig ==
+  relative name, main file given by path:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25341']; UDP ['*:50884']
+  the same main file given through stdin: -n: error: open /dev/wg.conf: no such file or directory
+  WGConfig inside a section named [DEFAULT]: -n: error: one and only one [Interface] is expected
+  WGConfig given as an environment reference: -n: error: open /var/folders/d_/7nddmdgd43n04lrmkphj0v2w0000gn/T/config-parser.SGGoyg4CGz
+  WGConfig written after a section, not at the top: -n: Config OK; run: TCP listen ['127.0.0.1:25341']; UDP ['*:56132']
+
+== P4. Какие файлы открывает бинарник, получив конфигурацию через stdin ==
+  check: Config OK
+      files opened: 10; inside the working directory: none
+        read /Library/Preferences/Logging/com.apple.diagnosticd.filter.plist
+        read /Users/ai/.CFUserTextEncoding
+        read /Users/ai/awg-wireproxy/build
+        read /Users/ai/awg-wireproxy/build/Info.plist
+        read /dev/autofs_nowait
+        read /dev/stdin
+  run: TCP listen ['127.0.0.1:25341', '127.0.0.1:25342']; UDP ['*:54630']
+      files opened: 10; inside the working directory: none
+        read /Library/Preferences/Logging/com.apple.diagnosticd.filter.plist
+        read /Users/ai/.CFUserTextEncoding
+        read /Users/ai/awg-wireproxy/build
+        read /Users/ai/awg-wireproxy/build/Info.plist
+        read /dev/autofs_nowait
+        read /dev/stdin
+
+== Q1. Символическая ссылка: проверяется и читается файл, который фактически открыт ==
+opened through the link: regular file: True, owner is the current user: True, mode 600, group/other access bits: False, ACL present: False
+link now points to another file; the open descriptor still refers to the first one: True; content read from it: b'first target\n'
+opening the path again gives a different file: True; regular file: True, owner is the current user: True, mode 644, group/other access bits: True, ACL present: False
+
+== Q2. Права 0600, но доступ открыт списком ACL ==
+before: regular file: True, owner is the current user: True, mode 600, group/other access bits: False, ACL present: False
+chmod +a exit code 0; after: regular file: True, owner is the current user: True, mode 600, group/other access bits: False, ACL present: True
+
+== Q3. Изменение файла после чтения и во время чтения ==
+content held in memory is unchanged: True; the change is visible through the descriptor: size or modification time differs: True; second read differs from the first: True
+file replaced by rename: identity at the path changed: True
+
+== Q4. Не обычный файл по пути конфигурации ==
+named pipe opened without waiting: regular file: False, owner is the current user: True, mode 600, group/other access bits: False, ACL present: False
+directory: regular file: False, owner is the current user: True, mode 755, group/other access bits: True, ACL present: False
+
+leftover test processes: 0

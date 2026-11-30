@@ -1,0 +1,76 @@
+macOS 27.2.1, arm64
+swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+go version go1.27.4 darwin/arm64
+python 3.9.6; work directory on /dev/disk3s5
+
+== F1. Запись в файл с O_APPEND: 200000 записей по 100 байт подряд ==
+exit code 0; attempted 200000, ok 200000, errors none, longest write 1.18 ms, finished: completed
+file: 20000000 bytes, 200000 lines, all whole and in order: True
+
+== F2. Чтение по событию записи (kqueue), пока программа пишет ==
+exit code 0; attempted 3000, ok 3000, errors none, longest write 1.11 ms, finished: completed
+reader: 3000 lines, 3016 wakeups, 114 ms of CPU for the whole run
+
+== F3. Файл переименован, пока программа пишет ==
+exit code 0; attempted 400, ok 400, errors none, longest write 0.36 ms, finished: completed
+renamed file: 400 lines; a file at the old path exists: False
+
+== F4. Файл удалён, пока программа пишет ==
+exit code 0; attempted 400, ok 400, errors none, longest write 0.95 ms, finished: completed
+visible at the path: False; links 0; size through the open descriptor grew from 9620 to 30292 bytes
+
+== F5. Усечение до нуля, пока программа пишет: с O_APPEND и без него ==
+O_APPEND on : size before truncation 13040, final size 17252, allocated 20480 bytes, starts with zero bytes: False
+O_APPEND off: size before truncation 12812, final size 30292, allocated 20480 bytes, starts with zero bytes: True
+
+== F6. Вычитать и усечь: сколько записей теряется между чтением и усечением ==
+burst, 300000 records: written 300000, read 299734, lost 266, truncations 280
+1000 records per second: written 4000, read 4000, lost 0, truncations 4
+100 records per second: written 600, read 600, lost 0, truncations 0
+
+== F7. Освобождение начала файла без изменения размера (F_PUNCHHOLE) ==
+before: size 10000000, allocated 10002432
+after punching 4997120 bytes and 10 more records: size 10001000, allocated 5005312, first data at offset 4997120, last line b'line 000010 '
+
+== F8. Запустивший процесс аварийно завершён, программа продолжает писать в файл ==
+launcher exit status -9 (-9 = SIGKILL); child parent pid after that: 1; file size 6591 → 22692 bytes; lines 300
+
+== F9. Предел размера файла для процесса (RLIMIT_FSIZE) ==
+Go program, limit 4096 bytes, SIGXFSZ ignored before start: no  → exit code 0; file size 4096
+Go program, limit 4096 bytes, SIGXFSZ ignored before start: yes → exit code 0; file size 4096
+reference binary, limit 16 bytes, SIGXFSZ ignored before start: no  → exit code 1; file size 16 (without a limit: exit code 1, 79 bytes)
+reference binary, limit 16 bytes, SIGXFSZ ignored before start: yes → exit code 1; file size 16 (without a limit: exit code 1, 79 bytes)
+
+== F12. Предел достигнут, затем файл усечён: возобновляется ли запись ==
+truncate only: unfinished last line at the limit 56 bytes; exit code 0; ok 863, errors {'errno 27': 2137}; new lines after truncation 0 (errno 27 = EFBIG)
+truncate and reset the shared offset: unfinished last line at the limit 56 bytes; exit code 0; ok 1714, errors {'errno 27': 1286}; new lines after truncation 851 (errno 27 = EFBIG)
+truncate through a newly opened descriptor: unfinished last line at the limit 56 bytes; exit code 0; ok 863, errors {'errno 27': 2137}; new lines after truncation 0 (errno 27 = EFBIG)
+
+== F15. Предел 65536 байт, файл усекается заранее, при 16384 байтах: 3000 записей, 228 КБ ==
+truncation through the launcher's own descriptor: exit code 0; written 3000, errors none, read 3000, truncations 13
+truncation through a newly opened descriptor: exit code 0; written 3000, errors none, read 2999, truncations 13
+
+== F13. Цена записи после достижения предела: 200000 записей подряд ==
+limit None: exit code 0; ok 200000, errors none, all writes 305 ms, longest 1.65 ms, file size 20000000
+limit 65536: exit code 0; ok 655, errors {'errno 27': 199345}, all writes 670 ms, longest 0.12 ms, file size 65536
+
+== F14. Предел задан командной оболочкой перед заменой её программой (ulimit и exec) ==
+process 45636 is now: logchild; exit code 0; file size 16384 (limit 16 blocks = 8192 bytes)
+
+== F16. Ротация: снять копию файла и усечь его; предел 262144 байта, ротация при 65536 ==
+clonefile, burst, 300000 records: written 300000, refused at the limit 0, kept 299011, lost in rotation 989, rotations 255
+clonefile, 1000 records per second: written 5000, refused at the limit 0, kept 4996, lost in rotation 4, rotations 6
+ordinary copy, burst, 300000 records: written 300000, refused at the limit 0, kept 296494, lost in rotation 3506, rotations 256
+ordinary copy, 1000 records per second: written 5000, refused at the limit 0, kept 4997, lost in rotation 3, rotations 6
+copy with a final top-up read, burst, 300000 records: written 299886, refused at the limit 114, kept 299827, lost in rotation 59, rotations 189
+copy with a final top-up read, 1000 records per second: written 5000, refused at the limit 0, kept 5000, lost in rotation 0, rotations 6
+
+== F10. Том ограниченного размера (образ диска на 2 МБ): запись после заполнения ==
+exit code 0; attempted 100000, ok 19128, errors {'errno 28': 80872}, longest write 0.48 ms, finished: completed (errno 28 = ENOSPC)
+file size 1912832 bytes of 10000000 attempted
+
+== F11. Foundation.Process с дескриптором файла и усечение во время записи ==
+exit code 0; size before truncation 9696, final size 12996, lines after truncation 171 of 300, starts with zero bytes: false
+with a limit of 8192 bytes set around the launch: exit code 0, file size 8192; launcher limit restored: true
+
+leftover test processes: 0

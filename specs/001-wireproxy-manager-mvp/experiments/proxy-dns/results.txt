@@ -1,0 +1,32 @@
+macOS 27.2.1, arm64
+swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+
+== N1. mode: direct ==
+pid 37957, mode direct, host wpm-dc5c1967-2f7.invalid
+client: error NSURLErrorDomain -1003
+system resolver log entries for this pid: 2
+
+== N2. mode: http ==
+pid 37974, mode http, host wpm-343a44dc-99a.invalid
+proxy configured at 127.0.0.1:56970, failover disabled
+proxy: HTTP request line: CONNECT wpm-343a44dc-99a.invalid:443 HTTP/1.1
+client: error NSURLErrorDomain -1005
+system resolver log entries for this pid: 0
+
+== N3. mode: socks ==
+pid 37983, mode socks, host wpm-6fc0bff0-713.invalid
+proxy configured at 127.0.0.1:56973, failover disabled
+proxy: SOCKS5 request, address type 3 (domain name): wpm-6fc0bff0-713.invalid
+client: error NSURLErrorDomain -1000
+system resolver log entries for this pid: 0
+
+== N4. mode: down ==
+pid 37992, mode down, host wpm-c4803bbb-e9d.invalid
+proxy configured at 127.0.0.1:56975, failover disabled
+client: error NSURLErrorDomain -1004
+system resolver log entries for this pid: 0
+
+== N5. mode: direct ==
+pid 38002, mode direct, host wpm-b557fb95-54d.invalid
+client: error NSURLErrorDomain -1003
+system resolver log entries for this pid: 2

@@ -1,0 +1,51 @@
+
+wireproxy: стандартный журнал: 28 мест вызова
+  без строки формата (значение целиком): 15
+      log.Println(err)
+      log.Fatal(err)
+      log.Fatal(err)
+  со свободным текстом (%s, %v, %q, %w): 12
+      log.Printf("read request failed: %s\n", err)
+      log.Printf("unsupported protocol: %s\n", req.Method)
+      log.Printf("dial proxy failed: %s\n", err)
+  постоянный текст: 1
+      log.Println("dial proxy failed: peer nil")
+
+wireproxy: журнал ошибок: 28 мест вызова
+  со свободным текстом (%s, %v, %q, %w): 28
+      errorLogger.Printf("Cannot forward traffic: %s\n", err.Error())
+      errorLogger.Printf("TCP Server Tunnel to %s: %s\n", target, err.Error())
+      errorLogger.Printf("TCP Client Tunnel to %s: %s\n", target, err.Error())
+
+туннель amneziawg-go: 107 мест вызова
+  со свободным текстом (%s, %v, %q, %w): 54
+      device.log.Verbosef("Interface closed, ignored requested state %s", want)
+      device.log.Errorf("Unable to update bind: %v", err)
+      device.log.Errorf("Bind close failed: %v", err)
+  постоянный текст: 42
+      device.log.Verbosef("Device closing")
+      device.log.Verbosef("Device closed")
+      device.log.Verbosef("UDP bind has been updated")
+  только с числами и флагами: 6
+      defer device.log.Verbosef("Routine: decryption worker %d - stopped", id)
+      device.log.Verbosef("Routine: decryption worker %d - started", id)
+      device.log.Verbosef("Routine: handshake worker %d - stopped", id)
+  без строки формата (значение целиком): 5
+      device.log.Verbosef(
+      device.log.Verbosef(
+      device.log.Verbosef(
+
+gVisor: 35 мест вызова
+  со свободным текстом (%s, %v, %q, %w): 25
+      log.Warningf("cpuid HWCap not initialized: %v", err)
+      log.Warningf("Could not read /proc/cpuinfo: %v", err)
+      log.Warningf("Could not parse BogoMIPS value %v: %v", splitMHz[1], err)
+  постоянный текст: 8
+      log.Warningf("Could not read /proc/cpuinfo: malformed BogoMIPS")
+      log.Warningf("Could not read /proc/cpuinfo: malformed CPU implementer")
+      log.Warningf("Could not read /proc/cpuinfo: malformed CPU architecture")
+  только с числами и флагами: 2
+      log.Warningf("iptables: jump depth exceeded max %d", maxJumps)
+      log.Warningf("memory counter < 0 (%d), this is an accounting bug that requires investigation", f.memSize)
+
+всего мест вызова: 198

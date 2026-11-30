@@ -1,0 +1,50 @@
+macOS 27.2.1, arm64; SDK 27.2
+swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+go version go1.27.4 darwin/arm64
+declared in the public SDK header: 1 line(s) in libproc.h
+hardened copy: flags=0x10002(adhoc,runtime)
+python 3.9.6
+
+== S1. Дочерний процесс Foundation.Process: токен, сигнал с неверной и верной версией PID ==
+child 47123: token obtained, pid in token 47123, pid version 315203, euid 501
+token read twice is identical: true
+environment marker read back: matches
+signal 2 with a wrong pid version: refused: No such process (3); child still running: true
+signal 2 with the right token: delivered
+child ended: signal 2
+signal 2 with the same token after the child ended: refused: No such process (3)
+
+== S2. Процесс, переживший запустивший его процесс (родитель — PID 1) ==
+pid 47127, parent pid 1; token: pid 47127, pid version 315216
+environment marker read back: matches
+signal 0 (existence check) with the right token: refused: Invalid argument (22); with a wrong pid version: refused: Invalid argument (22)
+signal 15 with a wrong pid version: refused: No such process (3); process alive: True
+signal 15 with the right token: delivered
+process alive after that: False; signal 0 with the old token: refused: Invalid argument (22)
+
+== S7. Программа заменяет себя другой (exec): PID тот же, версия PID другая ==
+pid 47136 → 47136; pid version 315235 → 315242; signal 0 with the token taken before exec: refused: Invalid argument (22)
+
+== S3. Поиск процесса по маркеру в окружении среди всех процессов ==
+started pid 47143; scan: processes 1062, environment readable for 699, matches [47143], 21 ms
+scan for a marker nobody has: processes 1062, environment readable for 699, matches [], 12 ms
+candidates for the search: processes 1062; of the current user 699: environment unreadable 0, token unavailable 1; started from the given file 0; basic information unavailable 362
+
+== S4. Процессы, к которым доступа быть не должно ==
+launchd (pid 1, другой пользователь): token → ERROR task_name_for_pid failed: 5; env → ERROR sysctl failed: Invalid argument
+системная программа /bin/sleep того же пользователя: token → 501 501 20 501 20 47149 100019 315263
+
+== S5. Тот же инструмент, подписанный с hardened runtime ==
+token: obtained, pid version 315270
+signal 15 with the right token: delivered
+process alive after that: False
+
+== S6. Настоящее повторное использование PID ==
+first process: pid 47165, pid version 315296
+process creations until the pid came back: 98778 in 115 s; first pids handed out: [47167, 47168, 47169]
+pid 47165 now belongs to another program: sleep
+ordinary kill with signal 0 reaches it: True
+signal 9 with the token of the first process: refused: No such process (3)
+the other program is still running: True
+
+leftover test processes: 0

@@ -1,0 +1,272 @@
+go: go version go1.27.4 darwin/arm64
+packages in the build: 286 (203 standard library)
+
+== Число мест по модулям ==
+module | os.Stdout/os.Stderr | fmt.Print* | builtin print/println | std log call | std log setup | gvisor log call | tunnel logger call | raw write to fd | panic(
+github.com/akamensky/argparse | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 11
+github.com/amnezia-vpn/amneziawg-go/v3 | 1 | 0 | 0 | 0 | 1 | 0 | 107 | 2 | 6
+github.com/bropines/awg-wireproxy | 10 | 6 | 0 | 39 | 2 | 0 | 0 | 0 | 5
+github.com/google/btree | 0 | 0 | 1 | 0 | 0 | 0 | 0 | 0 | 2
+github.com/landlock-lsm/go-landlock | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1
+github.com/things-go/go-socks5 | 0 | 0 | 0 | 0 | 1 | 0 | 0 | 0 | 1
+golang.org/x/crypto | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 23
+golang.org/x/net | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 4
+golang.org/x/sys | 0 | 0 | 5 | 0 | 0 | 0 | 0 | 0 | 3
+gvisor.dev/gvisor | 1 | 0 | 0 | 0 | 0 | 35 | 0 | 0 | 438
+standard library | 8 | 3 | 716 | 24 | 0 | 0 | 0 | 0 | 1210
+
+== Пакеты с вызовами, кроме panic( ==
+compress/flate: fmt.Print* 1
+crypto/internal/fips140: builtin print/println 2
+crypto/internal/fips140/check: builtin print/println 1
+crypto/internal/sysrand: builtin print/println 1
+fmt: fmt.Print* 1, os.Stdout/os.Stderr 4
+github.com/akamensky/argparse: builtin print/println 1
+github.com/amnezia-vpn/amneziawg-go/v3/device: os.Stdout/os.Stderr 1, std log setup 1, tunnel logger call 107
+github.com/amnezia-vpn/amneziawg-go/v3/rwcancel: raw write to fd 1
+github.com/amnezia-vpn/amneziawg-go/v3/tun: raw write to fd 1
+github.com/bropines/awg-wireproxy: os.Stdout/os.Stderr 2, std log call 25, std log setup 1
+github.com/bropines/awg-wireproxy/cmd/wireproxy: fmt.Print* 6, os.Stdout/os.Stderr 8, std log call 14, std log setup 1
+github.com/google/btree: builtin print/println 1
+github.com/things-go/go-socks5: std log setup 1
+golang.org/x/net/icmp: raw write to fd 1
+golang.org/x/sys/cpu: builtin print/println 5
+gvisor.dev/gvisor/pkg/cpuid: gvisor log call 14
+gvisor.dev/gvisor/pkg/log: os.Stdout/os.Stderr 1
+gvisor.dev/gvisor/pkg/refs: gvisor log call 3
+gvisor.dev/gvisor/pkg/tcpip/network/internal/fragmentation: gvisor log call 1
+gvisor.dev/gvisor/pkg/tcpip/stack: gvisor log call 4
+gvisor.dev/gvisor/pkg/tcpip/transport/icmp: gvisor log call 1
+gvisor.dev/gvisor/pkg/tcpip/transport/packet: gvisor log call 1
+gvisor.dev/gvisor/pkg/tcpip/transport/raw: gvisor log call 1
+gvisor.dev/gvisor/pkg/tcpip/transport/tcp: gvisor log call 9
+gvisor.dev/gvisor/pkg/tcpip/transport/udp: gvisor log call 1
+internal/abi: builtin print/println 9
+internal/cpu: builtin print/println 4
+internal/poll: builtin print/println 1
+internal/runtime/maps: builtin print/println 18
+iter: fmt.Print* 1
+log: os.Stdout/os.Stderr 1
+math/big: builtin print/println 3
+net: builtin print/println 11
+net/http: std log call 13
+net/http/internal/http2: std log call 9
+os/exec: os.Stdout/os.Stderr 3
+reflect: builtin print/println 22
+runtime: builtin print/println 644
+vendor/golang.org/x/text/unicode/bidi: std log call 2
+
+== Места вне стандартной библиотеки, кроме panic( и вызовов журнала туннеля ==
+
+github.com/akamensky/argparse — builtin print/println
+  argument.go:395: print(o.parent.Help(nil))
+
+github.com/amnezia-vpn/amneziawg-go/v3/device — os.Stdout/os.Stderr
+  logger.go:39: return log.New(os.Stdout, prefix+": "+prepend, log.Ldate|log.Ltime).Printf
+
+github.com/amnezia-vpn/amneziawg-go/v3/device — std log setup
+  logger.go:39: return log.New(os.Stdout, prefix+": "+prepend, log.Ldate|log.Ltime).Printf
+
+github.com/amnezia-vpn/amneziawg-go/v3/rwcancel — raw write to fd
+  rwcancel.go:99: n, err := unix.Write(rw.fd, p)
+
+github.com/amnezia-vpn/amneziawg-go/v3/tun — raw write to fd
+  tun_darwin.go:123: tun, err := CreateTUNFromFile(os.NewFile(uintptr(fd), ""), mtu)
+
+github.com/bropines/awg-wireproxy — os.Stdout/os.Stderr
+  config.go:418: config.Output = os.Stdout
+  routine.go:37: var errorLogger = log.New(os.Stderr, "ERROR: ", log.LstdFlags)
+
+github.com/bropines/awg-wireproxy — std log call
+  http.go:106: log.Printf("read request failed: %s\n", err)
+  http.go:117: log.Println(err)
+  http.go:129: log.Printf("unsupported protocol: %s\n", req.Method)
+  http.go:136: log.Printf("dial proxy failed: %s\n", err)
+  http.go:140: log.Println("dial proxy failed: peer nil")
+  router.go:50: log.Printf("route: %s -> %s\n", host, dest)
+  routine.go:124: log.Printf("Resolving address for %s\n", name)
+  routine.go:232: log.Fatal(err)
+  routine.go:253: log.Fatal(err)
+  routine.go:321: log.Fatal(err)
+  routine.go:326: log.Fatal(err)
+  routine.go:332: log.Fatal(err)
+  routine.go:342: log.Fatal(err)
+  routine.go:375: log.Fatal(err)
+  routine.go:381: log.Fatal(err)
+  routine.go:387: log.Fatal(err)
+  routine.go:400: log.Fatal(err)
+  routine.go:406: log.Fatal(err)
+  routine.go:413: log.Printf("Health metric request: %s\n", r.URL.Path)
+  sni.go:93: log.Printf("SNI proxy: %s\n", err)
+  udp_proxy.go:47: log.Fatalf("UDPProxyTunnelConfig: could not resolve bind address %s: %v", conf.BindAddress, err)
+  udp_proxy.go:52: log.Fatalf("UDPProxyTunnelConfig: could not listen on %s: %v", conf.BindAddress, err)
+  udp_proxy.go:54: log.Printf("UDPProxyTunnel listening on %s, forwarding to %s", conf.BindAddress, conf.Target)
+  udp_proxy.go:79: log.Printf("UDPProxyTunnel: closing inactive session for %s", key)
+  udp_proxy.go:125: log.Printf("UDPProxyTunnel: error reading from UDP: %v", err)
+
+github.com/bropines/awg-wireproxy — std log setup
+  routine.go:37: var errorLogger = log.New(os.Stderr, "ERROR: ", log.LstdFlags)
+
+github.com/bropines/awg-wireproxy/cmd/wireproxy — fmt.Print*
+  main.go:222: fmt.Print(parser.Usage(err))
+  main.go:227: fmt.Printf("wireproxy, version %s\n", version)
+  main.go:239: fmt.Println("--admin cannot be combined with --daemon; use a service manager or Docker instead")
+  main.go:255: fmt.Println("configuration path is required")
+  main.go:282: fmt.Println("Config OK")
+  main.go:299: fmt.Println(err.Error())
+
+github.com/bropines/awg-wireproxy/cmd/wireproxy — os.Stdout/os.Stderr
+  admin_mode.go:34: orig := os.Stderr
+  admin_mode.go:43: os.Stdout = orig
+  admin_mode.go:46: os.Stdout = w
+  admin_mode.go:63: fmt.Fprintf(os.Stderr, "admin: no token given, generated one for this run: %s\n", opts.token)
+  main.go:261: os.Stdout = os.Stderr
+  main.go:289: os.Stdout, _ = os.Open(os.DevNull)
+  main.go:290: os.Stderr, _ = os.Open(os.DevNull)
+  main.go:307: os.Stdout = os.Stderr
+
+github.com/bropines/awg-wireproxy/cmd/wireproxy — std log call
+  admin_mode.go:82: log.Print(msg)
+  admin_mode.go:85: log.Printf("invalid configuration: %v", err)
+  admin_mode.go:88: log.Printf("cannot start the tunnel: %v", err)
+  admin_mode.go:101: log.Printf("info server: %v", err)
+  admin_mode.go:119: log.Printf("admin panel listening on http:
+  admin_mode.go:122: log.Print("admin: WARNING the panel is reachable from the network over plain HTTP; put it behind a TLS reverse proxy")
+  admin_mode.go:128: log.Fatalf("admin server: %v", err)
+  admin_mode.go:136: log.Print("SIGHUP received, reloading")
+  admin_mode.go:145: log.Print("restarting to apply the configuration")
+  admin_mode.go:147: log.Printf("restart failed: %v", err)
+  admin_mode.go:163: log.Fatalf("admin: cannot listen on %s: %v", addr, lastErr)
+  main.go:36: log.Fatal(err)
+  main.go:278: log.Fatal(err)
+  main.go:317: log.Fatal(err)
+
+github.com/bropines/awg-wireproxy/cmd/wireproxy — std log setup
+  admin_mode.go:37: log.SetOutput(out)
+
+github.com/google/btree — builtin print/println
+  btree_generic.go:569: func (n *node[T]) print(w io.Writer, level int) {
+
+github.com/things-go/go-socks5 — std log setup
+  server.go:77: logger:      NewLogger(log.New(io.Discard, "socks5: ", log.LstdFlags)),
+
+golang.org/x/net/icmp — raw write to fd
+  listen_posix.go:88: f := os.NewFile(uintptr(s), "datagram-oriented icmp")
+
+golang.org/x/sys/cpu — builtin print/println
+  cpu.go:300: print("GODEBUG sys/cpu: no value specified for \"", field, "\"\n")
+  cpu.go:312: print("GODEBUG sys/cpu: value \"", value, "\" not supported for cpu option \"", key, "\"\n")
+  cpu.go:332: print("GODEBUG sys/cpu: unknown cpu feature \"", key, "\"\n")
+  cpu.go:341: print("GODEBUG sys/cpu: can not enable \"", o.Name, "\", missing CPU support\n")
+  cpu.go:346: print("GODEBUG sys/cpu: can not disable \"", o.Name, "\", required CPU feature\n")
+
+gvisor.dev/gvisor/pkg/cpuid — gvisor log call
+  cpuid.go:253: log.Warningf("cpuid HWCap not initialized: %v", err)
+  native_arm64.go:65: log.Warningf("Could not read /proc/cpuinfo: %v", err)
+  native_arm64.go:76: log.Warningf("Could not read /proc/cpuinfo: malformed BogoMIPS")
+  native_arm64.go:85: log.Warningf("Could not parse BogoMIPS value %v: %v", splitMHz[1], err)
+  native_arm64.go:90: log.Warningf("Could not read /proc/cpuinfo: malformed CPU implementer")
+  native_arm64.go:99: log.Warningf("Could not parse CPU implementer value %v: %v", splitImpl[1], err)
+  native_arm64.go:104: log.Warningf("Could not read /proc/cpuinfo: malformed CPU architecture")
+  native_arm64.go:113: log.Warningf("Could not parse CPU architecture value %v: %v", splitArch[1], err)
+  native_arm64.go:118: log.Warningf("Could not read /proc/cpuinfo: malformed CPU variant")
+  native_arm64.go:127: log.Warningf("Could not parse CPU variant value %v: %v", splitVar[1], err)
+  native_arm64.go:132: log.Warningf("Could not read /proc/cpuinfo: malformed CPU part")
+  native_arm64.go:141: log.Warningf("Could not parse CPU part value %v: %v", splitPart[1], err)
+  native_arm64.go:146: log.Warningf("Could not read /proc/cpuinfo: malformed CPU revision")
+  native_arm64.go:155: log.Warningf("Could not parse CPU revision value %v: %v", splitRev[1], err)
+
+gvisor.dev/gvisor/pkg/log — os.Stdout/os.Stderr
+  log.go:414: log.Store(&BasicLogger{Level: Info, Emitter: GoogleEmitter{&Writer{Next: os.Stderr}}})
+
+gvisor.dev/gvisor/pkg/refs — gvisor log call
+  refs_map.go:118: log.Infof("[%s %p] %s:\n%s", obj.RefType(), obj, msg, FormatStack(RecordStack()))
+  refs_map.go:165: log.Debugf("%s", obj.LeakMessage())
+  refs_map.go:177: log.Warningf("%s", msg)
+
+gvisor.dev/gvisor/pkg/tcpip/network/internal/fragmentation — gvisor log call
+  fragmentation.go:282: log.Warningf("memory counter < 0 (%d), this is an accounting bug that requires investigation", f.memSize)
+
+gvisor.dev/gvisor/pkg/tcpip/stack — gvisor log call
+  iptables.go:723: log.Warningf("iptables: jump depth exceeded max %d", maxJumps)
+  iptables_targets.go:159: log.Debugf("ErrorTarget triggered.")
+  nat.go:290: log.Warningf("got lastPortOrIdent = %d, want <= MaxUint16(=%d); portsOrIdents=%#v", lastPortOrIdentU32, math.MaxUint16, portsOrIdents)
+  nat.go:363: log.Warningf("got newPortOrIdentU32 = %d, want <= MaxUint16(=%d); portsOrIdents=%#v", newPortOrIdentU32, math.MaxUint16, portsOrIdents)
+
+gvisor.dev/gvisor/pkg/tcpip/transport/icmp — gvisor log call
+  endpoint_state.go:50: log.Warningf("Closing the ICMP endpoint as it cannot be restored, err: %v", err)
+
+gvisor.dev/gvisor/pkg/tcpip/transport/packet — gvisor log call
+  endpoint_state.go:56: log.Warningf("RegisterPacketEndpoint(%d, %d, _) failed during restore with error: %s", ep.boundNIC, ep.boundNetProto, err)
+
+gvisor.dev/gvisor/pkg/tcpip/transport/raw — gvisor log call
+  endpoint_state.go:50: log.Warningf("Closing the raw endpoint as it cannot be restored, err: %v", err)
+
+gvisor.dev/gvisor/pkg/tcpip/transport/tcp — gvisor log call
+  dispatcher.go:307: log.Warningf("tcp.Endpoint.handleListenSegment() failed for packet [nic=%d, source=%s, dest=%s, protocol=%d]: %v", s.pkt.NICID, s.pkt.Network().Source
+  endpoint_state.go:35: log.Infof("One or more TCP connections terminated during save restore")
+  endpoint_state.go:153: log.Debugf("endpoint was marked to terminate at restore in a wrong state, ID: %+v state: %v", e.ID, epState)
+  endpoint_state.go:157: log.Debugf("terminating TCP connection during restore, ID: %+v state: %v", e.ID, epState)
+  endpoint_state.go:232: log.Infof("Cannot find the route %+v", e.TransportEndpointInfo.ID)
+  endpoint_state.go:260: log.Warningf("TCP endpoint connect failed for connected endpoint with ID: %+v err: %v", id, err)
+  endpoint_state.go:267: log.Infof("connect success: %+v", e.TransportEndpointInfo.ID)
+  endpoint_state.go:310: log.Warningf("TCP endpoint connect failed for connecting endpoint with ID: %+v err: %v", id, err)
+  endpoint_state.go:330: log.Warningf("FindRoute failed when restoring endpoint w/ ID: %+v err: %v", id, err)
+
+gvisor.dev/gvisor/pkg/tcpip/transport/udp — gvisor log call
+  endpoint_state.go:58: log.Warningf("Closing the UDP endpoint as it cannot be restored, err: %v", err)
+
+== Стандартная библиотека: os.Stdout/os.Stderr, fmt.Print*, журнал ==
+
+compress/flate — fmt.Print*
+  huffman_bit_writer.go:99: fmt.Printf("offsetCombined = %#v\n", offsetCombined)
+
+fmt — fmt.Print*
+  doc.go:179: fmt.Printf("%v\n", i)
+
+fmt — os.Stdout/os.Stderr
+  doc.go:13: [Print], [Println] and [Printf] write to [os.Stdout];
+  print.go:225: return Fprintf(os.Stdout, format, a...)
+  print.go:264: return Fprint(os.Stdout, a...)
+  print.go:307: return Fprintln(os.Stdout, a...)
+
+iter — fmt.Print*
+  iter.go:52: fmt.Println(v)
+
+log — os.Stdout/os.Stderr
+  log.go:87: var std = New(os.Stderr, "", LstdFlags)
+
+net/http — std log call
+  client.go:270: log.Printf("RoundTripper returned a response & error; ignoring response")
+  cookie.go:290: log.Printf("net/http: invalid Cookie.Domain %q; dropping domain attribute", c.Domain)
+  cookie.go:537: log.Printf("net/http: invalid byte %q in %s; dropping invalid bytes", v[i], fieldName)
+  server.go:3815: log.Printf(format, args...)
+  server.go:3827: log.Printf(format, args...)
+  server.go:4255: log.Printf("%s.Write(%d) = ....", c.name, len(p))
+  server.go:4257: log.Printf("%s.Write(%d) = %d, %v", c.name, len(p), n, err)
+  server.go:4262: log.Printf("%s.Read(%d) = ....", c.name, len(p))
+  server.go:4264: log.Printf("%s.Read(%d) = %d, %v", c.name, len(p), n, err)
+  server.go:4269: log.Printf("%s.Close() = ...", c.name)
+  server.go:4271: log.Printf("%s.Close() = %v", c.name, err)
+  transport.go:1213: log.Fatalf("dup idle pconn %p in freelist", pconn)
+  … and 1 more
+
+net/http/internal/http2 — std log call
+  frame.go:1808: log.Printf("http2: header list too large")
+  frame.go:1820: log.Printf("http2: invalid header: %v", invalid)
+  frame.go:1850: log.Printf("http2: invalid header: %v", invalid)
+  frame.go:1857: log.Printf("http2: invalid pseudo headers: %v", err)
+  server.go:587: log.Printf(format, args...)
+  transport.go:1881: log.Printf("http2: Transport encoding header %q = %q", name, value)
+  transport.go:2276: log.Printf("http2: 1xx informational responses too large")
+  transport.go:2984: log.Printf(format, args...)
+  write.go:203: log.Printf("http2: server encoding header %q = %q", k, v)
+
+os/exec — os.Stdout/os.Stderr
+  exec.go:447: os.Stderr.WriteString("GODEBUG=execwait=2 detected a leaked exec.Cmd created by:\n")
+  exec.go:448: os.Stderr.Write(c.createdByStack)
+  exec.go:449: os.Stderr.WriteString("\n")
+
+vendor/golang.org/x/text/unicode/bidi — std log call
+  core.go:251: log.Panic("assert (i <= end)")
+  core.go:732: log.Panicf("invalid bidi code %v present in assertOnly at position %d", t, s.indexes[i])

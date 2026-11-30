@@ -1,0 +1,138 @@
+macOS 27.2.1, arm64
+reference binary signature: flags=0x20002(adhoc,linker-signed)
+python 3.9.6
+reference binary: abdf5f5ed787793195cf98249098577c7e28632bed01305f0a196c97023606e9
+
+== I1. Подстановка %(ключ)s в адресе прослушивания: рабочий режим, только loopback ==
+  baseline, no substitution:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25351']
+  whole value from a key of the same section:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25352']
+  part of the value from a key of the same section:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25352']
+  value from a key before the first section:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25352']
+  chain of two substitutions:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25352']
+  substitution, then the environment:
+      -n: Config OK
+      run: TCP listen ['127.0.0.1:25353']
+  key that does not exist:
+      -n: Config OK
+      run: exited with code 2: panic: failed to extract port from %(nokey)s: address %(nokey)s: missing port in
+
+== I2. Подстановка в других ключах: режим проверки ==
+  PrivateKey through a key holding $NAME, variable not set: error: PrivateKey references unset environment variable $WPM_UNSET_VARIABLE
+  PrivateKey through a key holding $NAME, variable set: Config OK
+  PublicKey refers to a key that does not exist: error: invalid base64 string: %(nokey)s
+  TunnelDomains refers to a key holding an invalid pattern: Config OK
+  TunnelDomains holds an invalid pattern itself: error: invalid TunnelDomains regex `(`: error parsing regexp: missing closing ): `(`
+
+== I3. Действует ли секция [DEFAULT] как ключи до первой секции: режим проверки ==
+  WGConfig before the first section, file does not exist: error: open <work>/absent.co
+  WGConfig inside [DEFAULT] at the very beginning of the file: Config OK
+  WGConfig inside [DEFAULT] after the other sections: Config OK
+  WGConfig inside [default]: Config OK
+  WGConfig inside [Other]: Config OK
+
+== I4. Числа, логические значения и имя узла: режим проверки ==
+  MTU = 1420: Config OK
+  MTU = 0x58c: Config OK
+  MTU = 0o2614: Config OK
+  MTU = 02614: Config OK
+  MTU = 1_420: Config OK
+  MTU = +1420: Config OK
+  MTU = 14x: error: strconv.ParseInt: parsing "14x": invalid syntax
+  TCPServerTunnel ListenPort = 0x50: Config OK
+  LogDomains = yes: Config OK
+  LogDomains = On: Config OK
+  LogDomains = maybe: error: parsing "maybe": invalid syntax
+  Endpoint = LOCALHOST:9: Config OK
+
+== V1. Пустое окружение ==
+  -n: Config OK
+  run: TCP listen ['127.0.0.1:25351']
+
+== V2. В окружении только служебные имена; секреты под служебными именами ==
+  -n: Config OK
+  -n, variables absent: error: PrivateKey references unset environment variable $WIREPROXY_MANAGER_ENV_1
+  run: TCP listen ['127.0.0.1:25351']; right password accepted, wrong password rejected
+
+== V3. Переменные загрузчика и среды выполнения меняют поведение бинарника ==
+  DYLD_INSERT_LIBRARIES: injected library recorded 10 open call(s)
+  no variable: 1 line(s) of output
+  GODEBUG=inittrace=1: 131 line(s) of output
+
+== V4. WIREPROXY_ADMIN включает веб-панель: рабочий режим, только loopback ==
+  no variable: TCP listen ['127.0.0.1:25351']
+  WIREPROXY_ADMIN=127.0.0.1:25353: TCP listen ['127.0.0.1:25351', '127.0.0.1:25353']
+
+== V6. Foundation.Process передаёт дочернему процессу только заданное окружение ==
+swift-driver version: 1.168.6 Apple Swift version 6.4.2 (swiftlang-6.4.2.1.9 clang-2100.4.1.1)
+  parent has: DYLD_FALLBACK_LIBRARY_PATH, GODEBUG, WIREPROXY_ADMIN, HTTP_PROXY, PATH, HOME
+  child received 2 variable(s): WIREPROXY_MANAGER_ENV_1, WIREPROXY_MANAGER_TOKEN
+
+== V5. Какие переменные окружения читает код сборки ==
+go: go version go1.27.4 darwin/arm64
+packages in the build: 286 (203 standard library)
+
+== Переменные, имя которых записано в исходнике ==
+github.com/amnezia-vpn/amneziawg-go/v3:
+  WG_TUN_NAME_FILE: github.com/amnezia-vpn/amneziawg-go/v3/tun
+github.com/bropines/awg-wireproxy:
+  HOME: github.com/bropines/awg-wireproxy/cmd/wireproxy
+  WIREPROXY_ADMIN: github.com/bropines/awg-wireproxy/cmd/wireproxy
+  WIREPROXY_ADMIN_TOKEN: github.com/bropines/awg-wireproxy/cmd/wireproxy
+golang.org/x/sys:
+  GODEBUG: golang.org/x/sys/cpu
+standard library:
+  ASR_CONFIG: net
+  AppData: os
+  DEBUG_HTTP2_GOROUTINES: net/http/internal/http2
+  GODEBUG: net/http/internal/http2, runtime
+  GOGC: runtime
+  GOMAXPROCS: runtime
+  GOMEMLIMIT: runtime
+  GOROOT: runtime
+  GOTRACEBACK: runtime
+  HOME: os
+  HOSTALIASES: net
+  HTTPS_PROXY: vendor/golang.org/x/net/http/httpproxy
+  HTTP_PROXY: vendor/golang.org/x/net/http/httpproxy
+  LOCALDOMAIN: net
+  LocalAppData: os
+  NO_PROXY: vendor/golang.org/x/net/http/httpproxy
+  PATH: os/exec
+  PWD: os
+  REQUEST_METHOD: vendor/golang.org/x/net/http/httpproxy
+  RES_OPTIONS: net
+  SYSTEMROOT: os/exec
+  TMPDIR: os
+  TZ: time
+  XDG_CACHE_HOME: os
+  XDG_CONFIG_HOME: os
+  ZONEINFO: time
+  home: os
+  http_proxy: vendor/golang.org/x/net/http/httpproxy
+  https_proxy: vendor/golang.org/x/net/http/httpproxy
+  no_proxy: vendor/golang.org/x/net/http/httpproxy
+
+== Чтение переменной, имя которой вычисляется ==
+github.com/bropines/awg-wireproxy: github.com/bropines/awg-wireproxy
+golang.org/x/sys: golang.org/x/sys/unix
+standard library: crypto/x509, internal/testlog, os, runtime, syscall, vendor/golang.org/x/net/http/httpproxy
+
+== Чтение или передача всего окружения ==
+github.com/bropines/awg-wireproxy: github.com/bropines/awg-wireproxy/cmd/wireproxy
+golang.org/x/sys: golang.org/x/sys/unix
+standard library: internal/syscall/execenv, os, os/exec, runtime
+
+== Настройки GODEBUG, объявленные пакетами сборки: 33 ==
+cryptocustomrand, execerrdot, execwait, fips140, fips140ems, http2client, http2server, httpcookiemaxnum, httplaxcontentlength, httpmuxgo121, httpservecontentkeepheaders, httpservecontentmaxranges, multipartfiles, multipartmaxheaders, multipartmaxparts, multipathtcp, netdns, netedns0, randautoseed, randseednop, rsa1024min, tlsmaxrsasize, tlsmlkem, tlssecpmlkem, tlssha1, urlmaxqueryparams, urlstrictcolons, x509negativeserial, x509rsacrt, x509sha256skid, x509sslcertoverrideplatform, x509usefallbackroots, x509usepolicies
+
+leftover test processes: 0 with a file, 0 with stdin

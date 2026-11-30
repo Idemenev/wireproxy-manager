@@ -1,0 +1,97 @@
+macOS 27.2.1, arm64
+go version go1.27.4 darwin/arm64
+python 3.9.6
+
+== D1. Усечение: запись 5000 байт, приёмный буфер программы 4096 байт, затем 131072 байта ==
+receive buffer 4096: exit code 0
+  [4096 B TRUNCATED] 2026/11/30 00:38:17 record 1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…
+  [54 B] 2026/11/30 00:38:17 record 2 xxxxxxxxxx end-of-record\n
+receive buffer 131072: exit code 0
+  [5004 B] 2026/11/30 00:38:17 record 1 xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx…
+  [54 B] 2026/11/30 00:38:17 record 2 xxxxxxxxxx end-of-record\n
+
+== D2. Пакет log, 50 горутин по 2000 записей одновременно, получатель читает ==
+exit code 0; sent 100000 records; received 63454 datagrams; datagrams that are not exactly one whole record: 0
+
+== D3. Пакет log, получатель читает медленно: настоящие потери при переполнении очереди ==
+exit code 0; sent 100000 records; received 263 datagrams; datagrams that are not exactly one whole record: 0
+
+== D4. Пакет log, длина датаграммы у предела 131072 байта ==
+exit code 0; written 6 records; received 4 datagrams, sizes [100, 65536, 131072, 100]; every datagram starts with the header and ends with newline: True
+
+== D5. Пакет log, одна запись из трёх строк ==
+  [115 B] DEBUG: 2026/11/30 00:38:17 first line\nsecond line password=FAKE0key1fo…
+  published by the atomic policy:
+    DEBUG: 2026/11/30 00:38:17 first line
+    second line password=[REDACTED]
+    third line
+
+== D6. Запись без заголовка одним вызовом Write (fmt.Fprintln) ==
+  [10 B] Config OK\n
+
+== D7. Встроенная функция println среды выполнения Go ==
+  [26 B] runtime print credentials 
+  [44 B] FAKE0key1for2tests3only4ABCDEFGHIJKLMNOPQRS=
+  [10 B]  accepted\n
+
+== D8. Аварийное завершение (panic) с секретом в сообщении ==
+exit code 2; 21 datagrams, 6 end with newline, 1 start with the log header
+  [47 B] DEBUG: 2026/11/30 00:38:17 record before panic\n
+  [7 B] panic: 
+  [78 B] fatal state: credentials FAKE0key1for2tests3only4ABCDEFGHIJKLMNOPQRS= …
+  [1 B] \n
+  [1 B] \n
+  [10 B] goroutine 
+  … and 15 more
+
+== D9. Строка тремя вызовами Write, секрет разрезан посередине ==
+  [41 B] DEBUG: 2026/11/30 00:38:17 record before\n
+  [44 B] DEBUG: 2026/11/30 10:00:00 peer credentials 
+  [22 B] FAKE0key1for2tests3onl
+  [32 B] y4ABCDEFGHIJKLMNOPQRS= accepted\n
+  [40 B] DEBUG: 2026/11/30 00:38:17 record after\n
+
+== D10. Поток строк через буфер 256 байт: границы записи не совпадают со строками ==
+  [256 B] DEBUG: 2026/11/30 10:00:00 peer 0 credentials FAKE0key1for2tests3only4…
+  [256 B] or2tests3only4ABCDEFGHIJKLMNOPQRS= accepted\nDEBUG: 2026/11/30 10:00:03…
+  [256 B] 11/30 10:00:05 peer 5 credentials FAKE0key1for2tests3only4ABCDEFGHIJKL…
+  [256 B] y4ABCDEFGHIJKLMNOPQRS= accepted\nDEBUG: 2026/11/30 10:00:08 peer 8 cred…
+  … and 12 more
+
+== D11. Сравнение правил обработки при потере целых датаграмм, о которой получатель не знает ==
+three writes (D9): 5 datagrams, 32 loss patterns
+  join by newline: leaking patterns 6 of 32; without loss publishes 3 lines, omitted markers 0, leak without loss: no
+  newline-terminated datagram: leaking patterns 16 of 32; without loss publishes 3 lines, omitted markers 1, leak without loss: yes
+  atomic datagram with log header: leaking patterns 0 of 32; without loss publishes 2 lines, omitted markers 1, leak without loss: no
+buffered stream (D10): 16 datagrams, 12001 loss patterns
+  join by newline: leaking patterns 5701 of 12001; without loss publishes 40 lines, omitted markers 0, leak without loss: no
+  newline-terminated datagram: leaking patterns 0 of 12001; without loss publishes 2 lines, omitted markers 1, leak without loss: no
+  atomic datagram with log header: leaking patterns 0 of 12001; without loss publishes 0 lines, omitted markers 1, leak without loss: no
+runtime println (D7): 3 datagrams, 8 loss patterns
+  join by newline: leaking patterns 0 of 8; without loss publishes 1 lines, omitted markers 0, leak without loss: no
+  newline-terminated datagram: leaking patterns 0 of 8; without loss publishes 1 lines, omitted markers 1, leak without loss: no
+  atomic datagram with log header: leaking patterns 0 of 8; without loss publishes 0 lines, omitted markers 1, leak without loss: no
+panic (D8): 21 datagrams, 12001 loss patterns
+  join by newline: leaking patterns 0 of 12001; without loss publishes 6 lines, omitted markers 0, leak without loss: no
+  newline-terminated datagram: leaking patterns 0 of 12001; without loss publishes 6 lines, omitted markers 4, leak without loss: no
+  atomic datagram with log header: leaking patterns 0 of 12001; without loss publishes 1 lines, omitted markers 1, leak without loss: no
+buffered stream, 150-byte buffer, 400 lines: 272 datagrams, 12001 loss patterns
+  join by newline: leaking patterns 11650 of 12001; without loss publishes 400 lines, omitted markers 0, leak without loss: no
+  newline-terminated datagram: leaking patterns 11792 of 12001; without loss publishes 7 lines, omitted markers 4, leak without loss: yes
+  atomic datagram with log header: leaking patterns 0 of 12001; without loss publishes 0 lines, omitted markers 1, leak without loss: no
+
+== D12. Настоящие потери: поток кусками по 256 байт, очередь по умолчанию, получатель читает медленно ==
+10 runs; about 1207030 datagrams written, 1482 received
+  join by newline: runs with a leak 10 of 10; lines published 3649
+  newline-terminated datagram: runs with a leak 4 of 10; lines published 27
+  atomic datagram with log header: runs with a leak 0 of 10; lines published 0
+
+== D13. Эталонный бинарник: структура датаграмм на двух безопасных путях ==
+missing configuration: exit code 1
+  [79 B] 2026/11/30 00:38:28 open /nonexistent-dir/none.conf: no such file or d…
+  accepted by the atomic policy: [True]
+configuration check of the public example: exit code 0
+  [10 B] Config OK\n
+  accepted by the atomic policy: [False]
+
+leftover test processes: 0

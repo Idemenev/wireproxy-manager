@@ -1,0 +1,56 @@
+macOS 27.2.1, arm64
+go version go1.27.4 darwin/arm64
+python 3.9.6
+
+== K1. Секрет кончается началом заголовка; первая часть записи потеряна ==
+  write 1 [lost    ] DEBUG: 2026/11/30 10:00:00 proxy password=Winter
+  write 2 [received] 2026/11/30 10:00:01 route: example -> upstream\n
+  R-24: header and newline: ['2026/11/30 10:00:01 route: example -> upstream']
+  R-24 plus secret-tail check: ['Log entry omitted for security reasons.']
+
+== K2. Секрет содержит текст, похожий на заголовок; первая часть потеряна ==
+  write 1 [lost    ] ERROR: 2026/11/30 10:00:00 auth token tok
+  write 2 [received] 2026/11/30 10:00:00 9f8e7d6c5b4a rejected\n
+  R-24: header and newline: ['2026/11/30 10:00:00 9f8e7d6c5b4a rejected']
+  R-24 plus secret-tail check: ['Log entry omitted for security reasons.']
+
+== K3. То же без потерь: обе части получены ==
+  write 1 [received] ERROR: 2026/11/30 10:00:00 auth token tok
+  write 2 [received] 2026/11/30 10:00:00 9f8e7d6c5b4a rejected\n
+  R-24: header and newline: ['Log entry omitted for security reasons.', '2026/11/30 10:00:00 9f8e7d6c5b4a rejected']
+  R-24 plus secret-tail check: ['Log entry omitted for security reasons.', 'Log entry omitted for security reasons.']
+
+== K4. Значение секретного поля неизвестно; часть с именем поля потеряна ==
+  write 1 [lost    ] DEBUG: 2026/11/30 10:00:00 device private_key=
+  write 2 [received] 2026/11/30 10:00:00 0a1b2c3d4e5f60718293a4b5c6d7e8f9\n
+  R-24: header and newline: ['2026/11/30 10:00:00 0a1b2c3d4e5f60718293a4b5c6d7e8f9']
+  R-24 plus secret-tail check: ['2026/11/30 10:00:00 0a1b2c3d4e5f60718293a4b5c6d7e8f9']
+  the same bytes written by a program as one complete record:
+  received b'2026/11/30 10:00:00 0a1b2c3d4e5f60718293a4b5c6d7e8f9\n' — the receiver cannot tell the two cases apart
+
+== K5. Пересекающиеся вхождения двух секретов в одной записи ==
+  replace one by one:      2026/11/30 10:00:00 value [REDACTED]charlie end
+  replace union of ranges: 2026/11/30 10:00:00 value [REDACTED] end
+
+== K6. Аварийное сообщение Go из нескольких строк: заголовок не от пакета log ==
+  exit code 2; 24 datagrams; first ones:
+    [  7 B] accepted by R-24: no   panic: 
+    [ 11 B] accepted by R-24: no   first line\n
+    [  1 B] accepted by R-24: no   \t
+    [ 89 B] accepted by R-24: yes  2026/11/30 10:00:00 second line with FAKE0key1for2tests3only4ABCDEFGHIJKLM
+    [  1 B] accepted by R-24: no   \t
+    [ 10 B] accepted by R-24: no   third line
+    [  1 B] accepted by R-24: no   \n
+  published: 2026/11/30 10:00:00 second line with [REDACTED] inside
+
+== M1. Случайный писатель: случайные секреты, деление на записи и потери ==
+  200000 writers, 471088 received datagrams
+  R-24: header and newline: accepted 9693, accepted with a partial secret 2
+  R-24 plus secret-tail check: accepted 8230, accepted with a partial secret 0
+  newline plus secret-tail check, no header: accepted 117903, accepted with a partial secret 0
+  first counterexample found for R-24: secrets [b':=D', b'1D', b' 1=/0'], writes [b'x1D1Dx0//1', b'DEBUG: 2026/11/30 10:00:00 \n'], published b'DEBUG: 2026/11/30 10:00:00 \n'
+
+== M2. Сколько целых записей пакета log отклоняет проверка окончаний ==
+  base64 key, 44 characters ending with '=': std records rejected for 0.0% of secrets, DEBUG records rejected for 0.0% of secrets, ERROR records rejected for 0.0% of secrets
+  hex form of a key, 64 characters: std records rejected for 6.6% of secrets, DEBUG records rejected for 0.0% of secrets, ERROR records rejected for 0.0% of secrets
+  password, 12 letters and digits: std records rejected for 1.7% of secrets, DEBUG records rejected for 1.7% of secrets, ERROR records rejected for 1.7% of secrets
