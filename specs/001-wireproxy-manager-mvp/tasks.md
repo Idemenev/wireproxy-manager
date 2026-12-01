@@ -101,13 +101,13 @@ T092 можно переходить к реализации. T092 привед�
 
 **Purpose**: пакет, каталоги, сборка `.app`, тестовые данные
 
-- [ ] T001 Создать `Package.swift`: цели `WireproxyCore`, `WireproxySystem`, `WireproxyManagerApp`, `wpm-measure`, `wpm-config-check`; тестовые цели `WireproxyCoreTests`, `WireproxySystemTests`, `AcceptanceTests`, `MeasurementTests`, `SourceRulesTests`; вспомогательные цели `TestSupport`, `FakeWireproxy`, `ProbeStubs`, `CrashHarness`; режим языка Swift 6, строгая проверка конкурентности, macOS 27, без сторонних зависимостей (R-01)
-- [ ] T002 Создать каталоги по дереву из plan.md и по одному файлу на цель: `Sources/<цель>/<Цель>.swift` с пустым объявлением для библиотек, `main.swift` для исполняемых целей, по одному пустому тесту в `Tests/<цель>/` для каждой тестовой цели; `swift build` и `swift test` должны завершаться успешно
-- [ ] T003 Создать `App/Info.plist`: `LSUIElement = YES`, идентификатор приложения, минимальная версия macOS 27 (R-02)
-- [ ] T004 [P] Создать `Scripts/make-app.sh`: собирает `build/WireproxyManager.app` из `swift build -c release`, подписывает с hardened runtime без entitlements (R-22) и печатает флаги подписи для ранней проверки 1
-- [ ] T005 [P] Создать `.gitignore` с `.build/` и `build/`
-- [ ] T006 [P] Создать тестовые конфигурации с искусственными секретами в `Tests/Fixtures/`: допустимые (с одним и с несколькими прокси, со связанным файлом, со ссылками на окружение) и по одной на каждый вид отказа из contracts/config-subset.md; `Tests/Fixtures/README.md` с указанием, что все секреты искусственные
-- [ ] T007 Ранняя проверка «туннель при минимальном окружении», часть 1 (quickstart.md, ранние проверки, шаг 5, R-06) — **выполняет пользователь** до циклов запуска процесса и окружения процесса (T041, T050); создать `specs/001-wireproxy-manager-mvp/measurements/early-checks.md` с шагами и местом для результата. Если проверка не проходит, R-06 пересматривается до продолжения работ
+- [X] T001 Создать `Package.swift`: цели `WireproxyCore`, `WireproxySystem`, `WireproxyManagerApp`, `wpm-measure`, `wpm-config-check`; тестовые цели `WireproxyCoreTests`, `WireproxySystemTests`, `AcceptanceTests`, `MeasurementTests`, `SourceRulesTests`; вспомогательные цели `TestSupport`, `FakeWireproxy`, `ProbeStubs`, `CrashHarness`; режим языка Swift 6, строгая проверка конкурентности, macOS 27, без сторонних зависимостей (R-01)
+- [X] T002 Создать каталоги по дереву из plan.md и по одному файлу на цель: `Sources/<цель>/<Цель>.swift` с пустым объявлением для библиотек, `main.swift` для исполняемых целей, по одному пустому тесту в `Tests/<цель>/` для каждой тестовой цели; `swift build` и `swift test` должны завершаться успешно
+- [X] T003 Создать `App/Info.plist`: `LSUIElement = YES`, идентификатор приложения, минимальная версия macOS 27 (R-02)
+- [X] T004 [P] Создать `Scripts/make-app.sh`: собирает `build/WireproxyManager.app` из `swift build -c release`, подписывает с hardened runtime без entitlements (R-22) и печатает флаги подписи для ранней проверки 1
+- [X] T005 [P] Создать `.gitignore` с `.build/` и `build/`
+- [X] T006 [P] Создать тестовые конфигурации с искусственными секретами в `Tests/Fixtures/`: допустимые (с одним и с несколькими прокси, со связанным файлом, со ссылками на окружение) и по одной на каждый вид отказа из contracts/config-subset.md; `Tests/Fixtures/README.md` с указанием, что все секреты искусственные
+- [X] T007 Ранняя проверка «туннель при минимальном окружении», часть 1 (quickstart.md, ранние проверки, шаг 5, R-06) — **выполняет пользователь** до циклов запуска процесса и окружения процесса (T041, T050); создать `specs/001-wireproxy-manager-mvp/measurements/early-checks.md` с шагами и местом для результата. Если проверка не проходит, R-06 пересматривается до продолжения работ
 
 ---
 
