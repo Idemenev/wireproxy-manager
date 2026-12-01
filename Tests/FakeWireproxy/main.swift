@@ -1,1 +1,319 @@
-// Заготовка исполняемой цели FakeWireproxy (T002). Содержимое появляется в задачах реализации.
+// FakeWireproxy — тестовая заглушка wireproxy (contracts/process-launch.md, «Тестовая заглушка»).
+//
+// Настоящего туннеля не поднимает. Соблюдает контракт запуска: читает
+// конфигурацию из файла, названного после `-c` (обычно `/dev/stdin`), и
+// записывает в журнал теста контрольную сумму прочитанного, аргументы,
+// окружение и время вызова.
+//
+// Поведение задаёт файл `fake-wireproxy.control.json` рядом с исполняемым
+// файлом; журнал — `fake-wireproxy.journal.jsonl` там же. Окружение и
+// аргументы для управления не используются: их состав проверяют тесты.
+// Без файла управления: режим `-n` печатает `Config OK` и завершается с
+// кодом 0; рабочий режим ждёт `SIGINT` и завершается с кодом 0.
+
+import CryptoKit
+import Foundation
+
+struct Control: Decodable {
+    struct Run: Decodable {
+        /// Строки, которые заглушка пишет в stderr после запуска.
+        var stderrLines: [String]?
+        /// Через сколько миллисекунд завершиться самой; без значения — ждать сигнала.
+        var exitAfterMilliseconds: Int?
+        /// Код завершения — и при завершении самой, и по `SIGINT`.
+        var exitCode: Int32?
+        /// Завершиться от этого сигнала вместо кода завершения.
+        var raiseSignal: Int32?
+        var ignoreInterrupt: Bool?
+        /// Заменить себя другой программой через `exec`.
+        var execPath: String?
+        var execArguments: [String]?
+        /// Адрес простого HTTP-прокси, например `127.0.0.1:18088`.
+        var httpProxy: String?
+    }
+
+    struct Check: Decodable {
+        /// Вывод в stdout; без значения — `Config OK`.
+        var output: String?
+        var exitCode: Int32?
+        /// Дополнительный вывод заданного объёма в байтах.
+        var outputBytes: Int?
+        /// Не завершаться.
+        var hang: Bool?
+    }
+
+    var run: Run?
+    var check: Check?
+}
+
+struct JournalEntry: Encodable {
+    var time: Double
+    var pid: Int32
+    var mode: String
+    var arguments: [String]
+    var environment: [String: String]
+    var inputSHA256: String
+    var inputBytes: Int
+}
+
+let executableURL = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0])
+let directory = executableURL.deletingLastPathComponent()
+let controlURL = directory.appendingPathComponent("fake-wireproxy.control.json")
+let journalURL = directory.appendingPathComponent("fake-wireproxy.journal.jsonl")
+
+func writeAll(_ descriptor: Int32, _ data: Data) {
+    data.withUnsafeBytes { buffer in
+        var offset = 0
+        while offset < buffer.count {
+            let written = write(descriptor, buffer.baseAddress! + offset, buffer.count - offset)
+            if written <= 0 { return }
+            offset += written
+        }
+    }
+}
+
+func appendToJournal(_ entry: JournalEntry) {
+    guard var line = try? JSONEncoder().encode(entry) else { return }
+    line.append(0x0A)
+    let descriptor = open(journalURL.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
+    guard descriptor >= 0 else { return }
+    writeAll(descriptor, line)
+    close(descriptor)
+}
+
+/// Окружение, с которым процесс создан, по сведениям ядра. `ProcessInfo` для
+/// этого не годится: системные библиотеки добавляют в окружение процесса
+/// собственную переменную уже после запуска.
+func launchEnvironment() -> [String: String] {
+    var name: [Int32] = [CTL_KERN, KERN_PROCARGS2, getpid()]
+    var size = 0
+    guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > 4 else { return [:] }
+    var buffer = [UInt8](repeating: 0, count: size)
+    guard sysctl(&name, 3, &buffer, &size, nil, 0) == 0 else { return [:] }
+    let argumentCount = buffer.withUnsafeBytes { Int($0.loadUnaligned(as: Int32.self)) }
+    // После счётчика: путь программы, заполнение нулями, аргументы, окружение.
+    // Окружение кончается пустой строкой; за ней идут служебные строки системы.
+    var index = 4
+    func nextString() -> String {
+        let end = buffer[index..<size].firstIndex(of: 0) ?? size
+        defer { index = min(end + 1, size) }
+        return String(decoding: buffer[index..<end], as: UTF8.self)
+    }
+    _ = nextString()
+    while index < size, buffer[index] == 0 { index += 1 }
+    for _ in 0..<argumentCount where index < size { _ = nextString() }
+    var result: [String: String] = [:]
+    while index < size {
+        let entry = nextString()
+        if entry.isEmpty { break }
+        guard let separator = entry.firstIndex(of: "=") else { continue }
+        result[String(entry[..<separator])] = String(entry[entry.index(after: separator)...])
+    }
+    return result
+}
+
+func sleepForever() -> Never {
+    while true { pause() }
+}
+
+// MARK: - Простой HTTP-прокси
+
+func readHead(_ descriptor: Int32) -> (head: String, rest: Data)? {
+    var collected = Data()
+    var buffer = [UInt8](repeating: 0, count: 4096)
+    let terminator = Data("\r\n\r\n".utf8)
+    while collected.count < 65536 {
+        let count = read(descriptor, &buffer, buffer.count)
+        if count <= 0 { return nil }
+        collected.append(buffer, count: count)
+        if let range = collected.range(of: terminator) {
+            let head = String(decoding: collected[..<range.lowerBound], as: UTF8.self)
+            return (head, collected[range.upperBound...])
+        }
+    }
+    return nil
+}
+
+func connectTCP(host: String, port: String) -> Int32? {
+    var hints = addrinfo()
+    hints.ai_socktype = SOCK_STREAM
+    var list: UnsafeMutablePointer<addrinfo>?
+    guard getaddrinfo(host, port, &hints, &list) == 0, let first = list else { return nil }
+    defer { freeaddrinfo(list) }
+    var candidate: UnsafeMutablePointer<addrinfo>? = first
+    while let info = candidate {
+        let descriptor = socket(info.pointee.ai_family, info.pointee.ai_socktype, info.pointee.ai_protocol)
+        if descriptor >= 0 {
+            if connect(descriptor, info.pointee.ai_addr, info.pointee.ai_addrlen) == 0 { return descriptor }
+            close(descriptor)
+        }
+        candidate = info.pointee.ai_next
+    }
+    return nil
+}
+
+/// Пересылает байты из `source` в `destination`, пока источник не закроется.
+func pump(from source: Int32, to destination: Int32) {
+    var buffer = [UInt8](repeating: 0, count: 16384)
+    while true {
+        let count = read(source, &buffer, buffer.count)
+        if count <= 0 { break }
+        writeAll(destination, Data(buffer[0..<count]))
+    }
+    shutdown(destination, SHUT_WR)
+}
+
+func splitHostPort(_ text: String, defaultPort: String) -> (host: String, port: String) {
+    if text.hasPrefix("["), let end = text.firstIndex(of: "]") {
+        let host = String(text[text.index(after: text.startIndex)..<end])
+        let rest = text[text.index(after: end)...]
+        return (host, rest.hasPrefix(":") ? String(rest.dropFirst()) : defaultPort)
+    }
+    guard let colon = text.lastIndex(of: ":") else { return (text, defaultPort) }
+    return (String(text[..<colon]), String(text[text.index(after: colon)...]))
+}
+
+func serveProxyClient(_ client: Int32) {
+    defer { close(client) }
+    guard let request = readHead(client) else { return }
+    var lines = request.head.components(separatedBy: "\r\n")
+    let parts = lines[0].split(separator: " ").map(String.init)
+    guard parts.count == 3 else { return }
+    let refuse = { writeAll(client, Data("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n".utf8)) }
+
+    let upstream: Int32
+    if parts[0] == "CONNECT" {
+        let target = splitHostPort(parts[1], defaultPort: "443")
+        guard let connected = connectTCP(host: target.host, port: target.port) else { return refuse() }
+        upstream = connected
+        writeAll(client, Data("HTTP/1.1 200 Connection established\r\n\r\n".utf8))
+        writeAll(upstream, request.rest)
+    } else {
+        guard let url = URLComponents(string: parts[1]), url.scheme == "http", let host = url.host else { return refuse() }
+        guard let connected = connectTCP(host: host, port: String(url.port ?? 80)) else { return refuse() }
+        upstream = connected
+        var path = url.percentEncodedPath.isEmpty ? "/" : url.percentEncodedPath
+        if let query = url.percentEncodedQuery { path += "?" + query }
+        lines[0] = "\(parts[0]) \(path) \(parts[2])"
+        lines.removeAll { $0.lowercased().hasPrefix("proxy-") }
+        writeAll(upstream, Data((lines.joined(separator: "\r\n") + "\r\n\r\n").utf8))
+        writeAll(upstream, request.rest)
+    }
+    defer { close(upstream) }
+    let back = Thread { pump(from: upstream, to: client) }
+    back.start()
+    pump(from: client, to: upstream)
+    while !back.isFinished { usleep(1000) }
+}
+
+func startHTTPProxy(on address: String) {
+    let target = splitHostPort(address, defaultPort: "0")
+    var hints = addrinfo()
+    hints.ai_socktype = SOCK_STREAM
+    hints.ai_flags = AI_NUMERICHOST | AI_PASSIVE
+    var list: UnsafeMutablePointer<addrinfo>?
+    guard getaddrinfo(target.host, target.port, &hints, &list) == 0, let info = list else { exit(70) }
+    defer { freeaddrinfo(list) }
+    let listener = socket(info.pointee.ai_family, SOCK_STREAM, 0)
+    var enabled: Int32 = 1
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &enabled, socklen_t(MemoryLayout<Int32>.size))
+    guard listener >= 0, bind(listener, info.pointee.ai_addr, info.pointee.ai_addrlen) == 0, listen(listener, 16) == 0 else {
+        // Как и wireproxy, заглушка завершается, если адрес занят.
+        FileHandle.standardError.write(Data("fake-wireproxy: cannot listen on \(address)\n".utf8))
+        exit(1)
+    }
+    Thread {
+        while true {
+            let client = accept(listener, nil, nil)
+            if client < 0 { continue }
+            Thread { serveProxyClient(client) }.start()
+        }
+    }.start()
+}
+
+// MARK: - Запуск
+
+signal(SIGPIPE, SIG_IGN)
+
+let arguments = Array(CommandLine.arguments.dropFirst())
+let checkMode = arguments.contains("-n")
+let configPath = arguments.firstIndex(of: "-c").flatMap { index in
+    arguments.indices.contains(index + 1) ? arguments[index + 1] : nil
+}
+let input = configPath.flatMap { FileHandle(forReadingAtPath: $0)?.readDataToEndOfFile() } ?? Data()
+let control = (try? Data(contentsOf: controlURL)).flatMap { try? JSONDecoder().decode(Control.self, from: $0) }
+
+appendToJournal(
+    JournalEntry(
+        time: Date().timeIntervalSince1970,
+        pid: getpid(),
+        mode: checkMode ? "check" : "run",
+        arguments: arguments,
+        environment: launchEnvironment(),
+        inputSHA256: SHA256.hash(data: input).map { String(format: "%02x", $0) }.joined(),
+        inputBytes: input.count
+    ))
+
+if checkMode {
+    let check = control?.check
+    writeAll(STDOUT_FILENO, Data((check?.output ?? "Config OK\n").utf8))
+    if let volume = check?.outputBytes, volume > 0 {
+        let line = Data((String(repeating: "x", count: 1023) + "\n").utf8)
+        var remaining = volume
+        while remaining > 0 {
+            writeAll(STDOUT_FILENO, line.prefix(remaining))
+            remaining -= min(remaining, line.count)
+        }
+    }
+    if check?.hang == true { sleepForever() }
+    exit(check?.exitCode ?? 0)
+}
+
+let run = control?.run
+let exitCode = run?.exitCode ?? 0
+/// Источник событий SIGINT живёт до конца работы заглушки.
+var interruptSource: (any DispatchSourceSignal)?
+
+for line in run?.stderrLines ?? [] {
+    writeAll(STDERR_FILENO, Data((line + "\n").utf8))
+}
+
+if let path = run?.execPath {
+    let values = [path] + (run?.execArguments ?? [])
+    var pointers: [UnsafeMutablePointer<CChar>?] = values.map { strdup($0) }
+    pointers.append(nil)
+    execv(path, pointers)
+    exit(71)
+}
+
+if run?.ignoreInterrupt == true {
+    signal(SIGINT, SIG_IGN)
+} else {
+    // Корректная остановка по SIGINT, как у эталонной сборки.
+    signal(SIGINT, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
+    source.setEventHandler { exit(exitCode) }
+    source.resume()
+    interruptSource = source
+}
+
+if let address = run?.httpProxy {
+    startHTTPProxy(on: address)
+}
+
+if let delay = run?.exitAfterMilliseconds {
+    usleep(UInt32(max(0, delay)) * 1000)
+    if let number = run?.raiseSignal {
+        signal(number, SIG_DFL)
+        raise(number)
+    }
+    exit(exitCode)
+}
+
+if let number = run?.raiseSignal {
+    signal(number, SIG_DFL)
+    raise(number)
+}
+
+// Главная очередь обслуживает обработчик SIGINT.
+dispatchMain()

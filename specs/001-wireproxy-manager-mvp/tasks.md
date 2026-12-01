@@ -119,48 +119,48 @@ T092 можно переходить к реализации. T092 привед�
 
 **Основа тестирования**
 
-- [ ] T008 Объявить протоколы портов в `Sources/WireproxyCore/Ports/`: `Clock.swift`, `ProcessLauncher.swift`, `ProcessInspector.swift`, `SignalSender.swift`, `ConfigFileReader.swift`, `AddressProbe.swift`, `InstanceRecordStore.swift`, `SettingsStore.swift`, `InstanceLock.swift`, `ConnectivityProbe.swift`, `LogStore.swift`, `OutputConsumer.swift`, `MetricsReader.swift` (R-23)
-- [ ] T009 Создать подставные часы и подставные реализации портов в `Tests/TestSupport/` (`FakeClock.swift`, `FakeProcessLauncher.swift`, `FakeProcessInspector.swift`, `FakeSignalSender.swift`, `FakeFiles.swift`, `FakeStores.swift`, `FakeProbe.swift`), завершением операций которых управляет тест
+- [X] T008 Объявить протоколы портов в `Sources/WireproxyCore/Ports/`: `Clock.swift`, `ProcessLauncher.swift`, `ProcessInspector.swift`, `SignalSender.swift`, `ConfigFileReader.swift`, `AddressProbe.swift`, `InstanceRecordStore.swift`, `SettingsStore.swift`, `InstanceLock.swift`, `ConnectivityProbe.swift`, `LogStore.swift`, `OutputConsumer.swift`, `MetricsReader.swift` (R-23)
+- [X] T009 Создать подставные часы и подставные реализации портов в `Tests/TestSupport/` (`FakeClock.swift`, `FakeProcessLauncher.swift`, `FakeProcessInspector.swift`, `FakeSignalSender.swift`, `FakeFiles.swift`, `FakeStores.swift`, `FakeProbe.swift`), завершением операций которых управляет тест
 
 **Цикл: каталог сообщений приложения**
 
-- [ ] T010 Написать тесты каталога сообщений в `Tests/WireproxyCoreTests/DiagnosticMessageTests.swift` (R-26, TR-005, data-model.md `DiagnosticMessage`): каждому виду соответствует текст из contracts/ui.md; поля только разрешённых типов; системная ошибка с искусственным секретом в тексте не попадает в сообщение; ошибка без кода даёт общее сообщение
-- [ ] T011 Реализовать `DiagnosticMessage` и каталог текстов в `Sources/WireproxyCore/Diagnostics/DiagnosticMessage.swift` и `Sources/WireproxyCore/Diagnostics/MessageCatalogue.swift`: закрытый перечень видов без свободных строк по data-model.md `DiagnosticMessage`; виды и тексты — по contracts/ui.md
+- [X] T010 Написать тесты каталога сообщений в `Tests/WireproxyCoreTests/DiagnosticMessageTests.swift` (R-26, TR-005, data-model.md `DiagnosticMessage`): каждому виду соответствует текст из contracts/ui.md; поля только разрешённых типов; системная ошибка с искусственным секретом в тексте не попадает в сообщение; ошибка без кода даёт общее сообщение
+- [X] T011 Реализовать `DiagnosticMessage` и каталог текстов в `Sources/WireproxyCore/Diagnostics/DiagnosticMessage.swift` и `Sources/WireproxyCore/Diagnostics/MessageCatalogue.swift`: закрытый перечень видов без свободных строк по data-model.md `DiagnosticMessage`; виды и тексты — по contracts/ui.md
 
 **Цикл: настройки**
 
-- [ ] T012 [P] Написать тесты настроек в `Tests/WireproxyCoreTests/SettingsTests.swift` (FR-004, FR-043, FR-044): data-model.md `Settings.binaryPath`, `Settings.configPath`, `Settings.checkURL` — сохранение и восстановление, значение по умолчанию, отклонение некорректного адреса с сохранением прежнего
-- [ ] T013 Реализовать `Settings` и проверку адреса проверки в `Sources/WireproxyCore/Config/Settings.swift` по data-model.md `Settings.binaryPath`, `Settings.configPath`, `Settings.checkURL`
-- [ ] T014 Написать тесты адаптера настроек в `Tests/WireproxySystemTests/UserDefaultsSettingsStoreTests.swift` на отдельном домене настроек: запись, чтение после пересоздания хранилища, отсутствие значений
-- [ ] T015 Реализовать `Sources/WireproxySystem/Settings/UserDefaultsSettingsStore.swift` (R-20)
+- [X] T012 [P] Написать тесты настроек в `Tests/WireproxyCoreTests/SettingsTests.swift` (FR-004, FR-043, FR-044): data-model.md `Settings.binaryPath`, `Settings.configPath`, `Settings.checkURL` — сохранение и восстановление, значение по умолчанию, отклонение некорректного адреса с сохранением прежнего
+- [X] T013 Реализовать `Settings` и проверку адреса проверки в `Sources/WireproxyCore/Config/Settings.swift` по data-model.md `Settings.binaryPath`, `Settings.configPath`, `Settings.checkURL`
+- [X] T014 Написать тесты адаптера настроек в `Tests/WireproxySystemTests/UserDefaultsSettingsStoreTests.swift` на отдельном домене настроек: запись, чтение после пересоздания хранилища, отсутствие значений
+- [X] T015 Реализовать `Sources/WireproxySystem/Settings/UserDefaultsSettingsStore.swift` (R-20)
 
 **Цикл: каталог приложения**
 
-- [ ] T016 [P] Написать тесты каталога приложения в `Tests/WireproxySystemTests/AppDirectoryTests.swift`: создание `~/Library/Application Support/WireproxyManager` во временном расположении с режимом 0700, файлы 0600 (contracts/storage.md)
-- [ ] T017 Реализовать `Sources/WireproxySystem/AppDirectory.swift`: создание каталога приложения и задание режимов; расположение передаётся параметром (R-14)
+- [X] T016 [P] Написать тесты каталога приложения в `Tests/WireproxySystemTests/AppDirectoryTests.swift`: создание `~/Library/Application Support/WireproxyManager` во временном расположении с режимом 0700, файлы 0600 (contracts/storage.md)
+- [X] T017 Реализовать `Sources/WireproxySystem/AppDirectory.swift`: создание каталога приложения и задание режимов; расположение передаётся параметром (R-14)
 
 **Цикл: единственный экземпляр**
 
-- [ ] T018 Написать тесты блокировки единственного экземпляра в `Tests/WireproxySystemTests/InstanceLockTests.swift` (R-09, FR-042): блокировка получена; занята другим дескриптором — исход «занята»; операция открытия файла возвращает системную ошибку — исход «системная ошибка»; повторных попыток нет
-- [ ] T019 Реализовать `Sources/WireproxySystem/SingleInstance/InstanceLock.swift`: исключительная неблокирующая блокировка `instance.lock`, три исхода по R-09
-- [ ] T020 [P] Написать тесты решения при запуске приложения в `Tests/WireproxyCoreTests/StartupDecisionTests.swift` (US1-33, US1-53, TR-007): блокировка получена — продолжить; занята — завершиться без сообщения; системная ошибка — сообщение `Wireproxy Manager cannot start: single-instance check failed.` и завершение, запись экземпляра не читается, сигналов нет
-- [ ] T021 Реализовать `Sources/WireproxyCore/Supervisor/StartupDecision.swift` по R-09
+- [X] T018 Написать тесты блокировки единственного экземпляра в `Tests/WireproxySystemTests/InstanceLockTests.swift` (R-09, FR-042): блокировка получена; занята другим дескриптором — исход «занята»; операция открытия файла возвращает системную ошибку — исход «системная ошибка»; повторных попыток нет
+- [X] T019 Реализовать `Sources/WireproxySystem/SingleInstance/InstanceLock.swift`: исключительная неблокирующая блокировка `instance.lock`, три исхода по R-09
+- [X] T020 [P] Написать тесты решения при запуске приложения в `Tests/WireproxyCoreTests/StartupDecisionTests.swift` (US1-33, US1-53, TR-007): блокировка получена — продолжить; занята — завершиться без сообщения; системная ошибка — сообщение `Wireproxy Manager cannot start: single-instance check failed.` и завершение, запись экземпляра не читается, сигналов нет
+- [X] T021 Реализовать `Sources/WireproxyCore/Supervisor/StartupDecision.swift` по R-09
 
 **Инфраструктура**
 
-- [ ] T022 [P] Реализовать `Sources/WireproxySystem/SystemClock.swift` — системная реализация порта часов с таймерами без допуска на опоздание (R-12)
-- [ ] T023 Реализовать базовую заглушку `Tests/FakeWireproxy/main.swift` по разделу «Тестовая заглушка» contracts/process-launch.md: читает конфигурацию из stdin; записывает в журнал теста контрольную сумму, аргументы, окружение и время вызова; режим `-n` с заданным выводом, кодом, объёмом вывода и зависанием; завершение с заданным кодом или по сигналу; игнорирование `SIGINT`; замена себя через `exec`; простой HTTP-прокси на заданном loopback-адресе, чтобы тест мог проверить фактическое прохождение запроса
-- [ ] T024 [P] Написать `Tests/SourceRulesTests/SourceRulesTests.swift` (R-06, R-19): сетевые API только в `Sources/WireproxySystem/Probe/`; сокеты — только в `ProcessOutput/` и в пробе занятости адресов; запись на диск и в настройки — только в хранилищах настроек, логов и записи экземпляра; вызовов `kill(`, `Process.interrupt()`, `Process.terminate()` нет нигде
-- [ ] T025 Реализовать каркас приложения в `Sources/WireproxyManagerApp/AppDelegate.swift` и `Sources/WireproxyManagerApp/Composition.swift`: политика `.accessory`; блокировка единственного экземпляра до создания значка; при системной ошибке — окно с сообщением каталога и завершение; значок-заглушка в строке меню (R-02, R-09)
+- [X] T022 [P] Реализовать `Sources/WireproxySystem/SystemClock.swift` — системная реализация порта часов с таймерами без допуска на опоздание (R-12)
+- [X] T023 Реализовать базовую заглушку `Tests/FakeWireproxy/main.swift` по разделу «Тестовая заглушка» contracts/process-launch.md: читает конфигурацию из stdin; записывает в журнал теста контрольную сумму, аргументы, окружение и время вызова; режим `-n` с заданным выводом, кодом, объёмом вывода и зависанием; завершение с заданным кодом или по сигналу; игнорирование `SIGINT`; замена себя через `exec`; простой HTTP-прокси на заданном loopback-адресе, чтобы тест мог проверить фактическое прохождение запроса
+- [X] T024 [P] Написать `Tests/SourceRulesTests/SourceRulesTests.swift` (R-06, R-19): сетевые API только в `Sources/WireproxySystem/Probe/`; сокеты — только в `ProcessOutput/` и в пробе занятости адресов; запись на диск и в настройки — только в хранилищах настроек, логов и записи экземпляра; вызовов `kill(`, `Process.interrupt()`, `Process.terminate()` нет нигде
+- [X] T025 Реализовать каркас приложения в `Sources/WireproxyManagerApp/AppDelegate.swift` и `Sources/WireproxyManagerApp/Composition.swift`: политика `.accessory`; блокировка единственного экземпляра до создания значка; при системной ошибке — окно с сообщением каталога и завершение; значок-заглушка в строке меню (R-02, R-09)
 
 **Ранняя проверка 6 — ворота для реализации меню**
 
-- [ ] T026 Ранняя проверка 6 (quickstart.md, R-13): написать `Tests/MeasurementTests/MenuTrackingTests.swift` в сокращённом виде — открывает настоящее меню значка на 12 секунд; таймер через `SystemClock` в общих режимах цикла событий обновляет пункт меню; первое обновление не позже 2 секунд, следующие через 5 ± 0,5 секунды; запускается при `WPM_UI_TESTS=1`. Запуск — **выполняет пользователь** в сеансе с экраном; результат записать в `specs/001-wireproxy-manager-mvp/measurements/early-checks.md`. Если обновления при открытом меню не приходят, способ доставки пересматривается до реализации меню (R-13)
+- [X] T026 Ранняя проверка 6 (quickstart.md, R-13): написать `Tests/MeasurementTests/MenuTrackingTests.swift` в сокращённом виде — открывает настоящее меню значка на 12 секунд; таймер через `SystemClock` в общих режимах цикла событий обновляет пункт меню; первое обновление не позже 2 секунд, следующие через 5 ± 0,5 секунды; запускается при `WPM_UI_TESTS=1`. Запуск — **выполняет пользователь** в сеансе с экраном; результат записать в `specs/001-wireproxy-manager-mvp/measurements/early-checks.md`. Если обновления при открытом меню не приходят, способ доставки пересматривается до реализации меню (R-13)
 
 **Утилита измерений для коротких проверок**
 
-- [ ] T027 Реализовать `Sources/wpm-measure/main.swift` и `Sources/wpm-measure/Sampler.swift`: процессорное время, physical footprint и счётчик максимума за время жизни процесса через `proc_pid_rusage`; ежесекундные значения; запись модели компьютера, версии системы и идентификатора сборки (R-17). Выделение всплесков активности с порогом 2 миллисекунды — отдельная функция в `Sampler.swift`; её тест `Tests/MeasurementTests/BurstDetectionTests.swift` пишется первым
-- [ ] T028 Реализовать `Scripts/measure.sh`: режимы `closed`, `open`, `flood` и профили `reproducible`, `acceptance`; три повтора; сравнение с предыдущим сохранённым замером; результат в `specs/001-wireproxy-manager-mvp/measurements/` (R-17); режим `quick` — один прогон 120 секунд с заглушкой при закрытом меню — для коротких промежуточных проверок; режимы `open` и `flood` проверяются прогоном в T152
+- [X] T027 Реализовать `Sources/wpm-measure/main.swift` и `Sources/wpm-measure/Sampler.swift`: процессорное время, physical footprint и счётчик максимума за время жизни процесса через `proc_pid_rusage`; ежесекундные значения; запись модели компьютера, версии системы и идентификатора сборки (R-17). Выделение всплесков активности с порогом 2 миллисекунды — отдельная функция в `Sampler.swift`; её тест `Tests/MeasurementTests/BurstDetectionTests.swift` пишется первым
+- [X] T028 Реализовать `Scripts/measure.sh`: режимы `closed`, `open`, `flood` и профили `reproducible`, `acceptance`; три повтора; сравнение с предыдущим сохранённым замером; результат в `specs/001-wireproxy-manager-mvp/measurements/` (R-17); режим `quick` — один прогон 120 секунд с заглушкой при закрытом меню — для коротких промежуточных проверок; режимы `open` и `flood` проверяются прогоном в T152
 
 **Checkpoint**: пакет собирается, тесты фазы проходят, приложение запускается значком в строке меню, тест ранней проверки 6 написан
 
