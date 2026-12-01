@@ -128,7 +128,7 @@ import WireproxyCore
         let texts = ConfigRefusalKind.allCases.map {
             MessageCatalogue.text(for: .configurationRefused(kind: $0, details: nil))
         }
-        #expect(ConfigRefusalKind.allCases.count == 30)
+        #expect(ConfigRefusalKind.allCases.count == 31)
         #expect(Set(texts).count == ConfigRefusalKind.allCases.count)
         for text in texts {
             #expect(text.hasPrefix("Configuration refused: "))

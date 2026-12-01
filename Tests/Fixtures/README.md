@@ -10,7 +10,8 @@ SC-022). **Все ключи, имена и пароли в этом катал�
 - Имена и пароли прокси начинаются с `wpm-test-`.
 - `Endpoint` указывает на loopback: туннель по этим файлам не поднимается.
 - Адреса прокси — `127.0.0.1:18088` и `127.0.0.1:11080`, чтобы не совпадать с
-  рабочими адресами пользователя.
+  рабочими адресами пользователя. Остальные локальные сервисы в
+  `valid-all-services.ini` — на портах 10443, 12222 и 15353.
 
 ## Расширение файлов
 
@@ -30,6 +31,7 @@ Git не хранит режим 0600, а приложение отклоняе�
 | `valid-http-socks5.ini` | `[http]` и `[Socks5]` с разными именем и паролем, заданными значением |
 | `valid-linked.ini`, `valid-linked-wg.ini` | Связанный файл по ключу `WGConfig` |
 | `valid-env-references.ini` | Ссылки на окружение в `PrivateKey`, `Username`, `Password` |
+| `valid-all-services.ini` | Все виды локальных сервисов; один адрес — `[::1]` |
 
 Для `valid-env-references.ini` тест задаёт искусственные значения переменных
 `WPM_FIXTURE_PRIVATE_KEY`, `WPM_FIXTURE_HTTP_USER` и
@@ -55,6 +57,7 @@ Git не хранит режим 0600, а приложение отклоняе�
 | `refused-interpolation.ini` | подстановка в значении |
 | `refused-unsupported-section.ini` | неподдерживаемая секция |
 | `refused-unsupported-key.ini` | неподдерживаемый ключ |
+| `refused-required-key-missing.ini` | обязательный ключ отсутствует |
 | `refused-no-interface.ini`, `refused-two-interfaces.ini` | нет `[Interface]` или их несколько |
 | `refused-no-peer.ini` | нет `[Peer]` |
 | `refused-no-proxy.ini` | нет ни одного прокси |

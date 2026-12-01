@@ -34,3 +34,22 @@
 | T039, T040 (ревью US1-A, замечание 5: отказ `FD_CLOEXEC` закрывает оба дескриптора) | `swift test --filter OutputSocketPairTests` | 1 из 7 | 7 из 7 |
 | T019, T025 (контрольное ревью US1-A, T043: ссылка на месте `instance.lock`) | `swift test --filter InstanceLockTests` | 2 из 10 | 10 из 10 |
 | T031, T032 (контрольное ревью US1-A, T043: ссылка на месте `instance.json` и `instance.json.tmp`) | `swift test --filter InstanceRecordFileStoreTests` | 3 из 13 | 13 из 13 |
+| T045, T046 | `swift test --filter BindAddressTests` | 5 из 6 | 6 из 6 |
+| T047 — T049 | `swift test --filter ConfigSubsetParserTests` | 17 из 19 | 19 из 19 |
+| T050, T051 | `swift test --filter ChildEnvironmentTests` | 7 из 8 | 8 из 8 |
+| T052, T053 | `swift test --filter CanonicalSnapshotTests` | 8 из 8 | 8 из 8 |
+| T054, T055 | `swift test --filter ConfigFileReaderTests` | 9 из 9 | 9 из 9 |
+| T056, T057 | `swift test --filter ConfigPreparationTests` | 13 из 13 | 13 из 13 |
+| T058, T059 | `swift test --filter ConfigCheckToolTests` | 8 из 8 | 8 из 8 |
+| T060, T061 | `swift test --filter ListenAddressProbeTests` | 3 из 5 | 5 из 5 |
+| T062, T063 | `swift test --filter PreflightRunnerTests` | 6 из 7 | 7 из 7 |
+| T064, T065 | `swift test --filter IconStateTests` | 6 из 7 | 7 из 7 |
+| T066, T067 | `swift test --filter LaunchSequenceTests` | 18 из 19 | 19 из 19 |
+| Заглушка `FakeWireproxy`: запись в журнале появлялась раньше готовности к `SIGINT` (нестабильность выявлена полным прогоном Release) | `swift test -c release` | 1 из 285 в одном прогоне | 285 из 285 в трёх прогонах подряд |
+| T047 — T049 (обязательные ключи: один вид отказа с секцией и именем ключа) | `swift test --filter 'ConfigSubsetParserTests\|ConfigPreparationTests\|DiagnosticMessageTests'` | 4 из 43 | 43 из 43 |
+| T062, T063 (ревью US1-B, замечание 1: контроль над процессом проверки до подтверждённого завершения, сигнал только по подтверждённому токену) | `swift test --filter PreflightRunnerTests` | 2 из 12 | 12 из 12 |
+| T062, T063 (ревью US1-B, замечание 5: в памяти остаются только первые 64 байта вывода) | `swift test --filter PreflightRunnerTests` | 1 из 12 | 12 из 12 |
+| T054, T055 (ревью US1-B, замечание 2: владелец, права и ACL проверяются повторно после чтения) | `swift test --filter ConfigFileReaderTests` | 2 из 12 | 12 из 12 |
+| T066, T067 (ревью US1-B, замечание 3: событие завершения откладывается до конца последовательности запуска) | `swift test --filter LaunchSequenceTests` | 1 из 22 | 22 из 22 |
+| T047 — T049 (ревью US1-B, замечание 4: `WGConfig` внутри секций отклоняется) | `swift test --filter ConfigSubsetParserTests` | 1 из 24 | 24 из 24 |
+| T062, T063, T068 (контрольное ревью US1-B, замечание 1: одна предварительная проверка на все команды Start) | `swift test --filter LaunchSequenceFactoryTests` | 1 из 1 | 1 из 1 |

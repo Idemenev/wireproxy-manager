@@ -111,6 +111,7 @@ public enum MessageCatalogue {
         case .interpolationInValue: "interpolation sequence in value"
         case .unsupportedSection: "unsupported section"
         case .unsupportedKey: "unsupported key"
+        case .requiredKeyMissing: "required key is missing"
         case .interfaceSectionCount: "exactly one [Interface] section is required"
         case .missingPeer: "no [Peer] section"
         case .missingProxy: "no [http] or [Socks5] section"
@@ -124,38 +125,9 @@ public enum MessageCatalogue {
         }
     }
 
-    static func name(of section: ConfigSection) -> String {
-        switch section {
-        case .interface: "Interface"
-        case .peer: "Peer"
-        case .socks5: "Socks5"
-        case .http: "http"
-        case .sni: "SNI"
-        case .tcpClientTunnel: "TCPClientTunnel"
-        case .udpProxyTunnel: "UDPProxyTunnel"
-        case .tcpServerTunnel: "TCPServerTunnel"
-        case .resolve: "Resolve"
-        }
-    }
+    static func name(of section: ConfigSection) -> String { section.canonicalName }
 
-    static func name(of key: ConfigKey) -> String {
-        switch key {
-        case .wgConfig: "WGConfig"
-        case .privateKey: "PrivateKey"
-        case .publicKey: "PublicKey"
-        case .bindAddress: "BindAddress"
-        case .username: "Username"
-        case .password: "Password"
-        case .tunnelDomains: "TunnelDomains"
-        case .logDomains: "LogDomains"
-        case .target: "Target"
-        case .inactivityTimeout: "InactivityTimeout"
-        case .listenPort: "ListenPort"
-        case .resolveStrategy: "ResolveStrategy"
-        case .certFile: "CertFile"
-        case .keyFile: "KeyFile"
-        }
-    }
+    static func name(of key: ConfigKey) -> String { key.canonicalName }
 
     static func name(of category: SystemErrorCategory) -> String {
         switch category {

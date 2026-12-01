@@ -7,6 +7,7 @@ public final class FakeProcessInspector: ProcessInspector {
     private struct State {
         var tokens: [Int32: [Result<ProcessToken, ProcessLookupFailure>]] = [:]
         var traits: [Int32: [Result<ProcessTraits, ProcessLookupFailure>]] = [:]
+        var defaultToken: Result<ProcessToken, ProcessLookupFailure> = .failure(.noSuchProcess)
         var candidates: Result<[Int32], ProcessLookupFailure> = .success([])
         var bootSession: String? = "TEST-BOOT-SESSION"
         var tokenCalls: [Int32] = []
@@ -26,6 +27,11 @@ public final class FakeProcessInspector: ProcessInspector {
         state.withLock { $0.traits[pid] = results }
     }
 
+    /// Ответ о токене для PID, которому ответы не заданы.
+    public func setDefaultToken(_ result: Result<ProcessToken, ProcessLookupFailure>) {
+        state.withLock { $0.defaultToken = result }
+    }
+
     public func setCandidates(_ result: Result<[Int32], ProcessLookupFailure>) {
         state.withLock { $0.candidates = result }
     }
@@ -41,7 +47,7 @@ public final class FakeProcessInspector: ProcessInspector {
     public func token(forPID pid: Int32) -> Result<ProcessToken, ProcessLookupFailure> {
         state.withLock { state in
             state.tokenCalls.append(pid)
-            return Self.next(&state.tokens[pid]) ?? .failure(.noSuchProcess)
+            return Self.next(&state.tokens[pid]) ?? state.defaultToken
         }
     }
 

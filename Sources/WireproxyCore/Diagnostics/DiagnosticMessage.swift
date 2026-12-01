@@ -194,6 +194,8 @@ public enum ConfigRefusalKind: Sendable, Hashable, CaseIterable {
     // Состав
     case unsupportedSection
     case unsupportedKey
+    /// В секции нет обязательного ключа: `PrivateKey`, `PublicKey`, `Target` или `ListenPort`.
+    case requiredKeyMissing
     case interfaceSectionCount
     case missingPeer
     case missingProxy

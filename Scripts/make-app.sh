@@ -16,8 +16,8 @@ BUILD_OPTIONS=()
 # `Scripts/make-app.sh test` собирает явно выделенную тестовую сборку для
 # изолированных проверок: с условием WPM_TEST_BUILD, в отдельном каталоге
 # сборки и с отдельным идентификатором. Рядом, в build/early-check, остаются
-# заглушка и искусственная конфигурация, которые эта сборка только и
-# запускает. Обычную сборку она не затрагивает.
+# заглушка и искусственная конфигурация для проверок. Обычную сборку она не
+# затрагивает.
 if [ "${1:-}" = test ]; then
     APP="$ROOT/build/WireproxyManagerTest.app"
     BUNDLE_ID="local.wireproxy-manager.test"
@@ -36,18 +36,19 @@ cp "$ROOT/App/Info.plist" "$APP/Contents/Info.plist"
 if [ -n "$BUNDLE_ID" ]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP/Contents/Info.plist"
 
-    # Тестовая сборка запускает только заглушку и искусственную конфигурацию,
-    # собранные вместе с ней. Их копии кладутся в build/early-check, а
-    # контрольные суммы записываются в Info.plist до подписи.
+    # По умолчанию тестовая сборка запускает только заглушку, собранную вместе
+    # с ней: её контрольная сумма записывается в Info.plist до подписи. Копии
+    # заглушки и искусственной конфигурации кладутся в build/early-check.
     swift build -c release "${BUILD_OPTIONS[@]}" --product FakeWireproxy
     KIT="$ROOT/build/early-check"
     rm -rf "$KIT"
     mkdir -p "$KIT"
     cp "$(dirname "$BINARY")/FakeWireproxy" "$KIT/FakeWireproxy"
     cp "$ROOT/Tests/Fixtures/valid-single-proxy.ini" "$KIT/test-config.ini"
+    # Файл конфигурации, доступный группе или остальным, приложение не принимает.
+    chmod 600 "$KIT/test-config.ini"
     /usr/libexec/PlistBuddy \
         -c "Add :WPMTestStubSHA256 string $(shasum -a 256 "$KIT/FakeWireproxy" | cut -d ' ' -f 1)" \
-        -c "Add :WPMTestConfigSHA256 string $(shasum -a 256 "$KIT/test-config.ini" | cut -d ' ' -f 1)" \
         "$APP/Contents/Info.plist"
 fi
 cp "$BINARY" "$APP/Contents/MacOS/WireproxyManager"

@@ -18,6 +18,7 @@ public final class FakeProcessLauncher: ProcessLauncher {
     private struct State {
         var nextPID: Int32 = 5000
         var nextFailure: ProcessLaunchFailure?
+        var outputDiagnostic: DiagnosticMessage?
         var launches: [Launch] = []
         var running: [Int32: Running] = [:]
     }
@@ -29,6 +30,11 @@ public final class FakeProcessLauncher: ProcessLauncher {
     /// Следующий запуск завершится этой ошибкой.
     public func failNextLaunch(with failure: ProcessLaunchFailure) {
         state.withLock { $0.nextFailure = failure }
+    }
+
+    /// Запись о буфере вывода, которую вернёт каждый запуск.
+    public func setOutputDiagnostic(_ diagnostic: DiagnosticMessage?) {
+        state.withLock { $0.outputDiagnostic = diagnostic }
     }
 
     public var launches: [Launch] {
@@ -44,6 +50,7 @@ public final class FakeProcessLauncher: ProcessLauncher {
         output: any OutputConsumer,
         onTermination: @escaping @Sendable (ProcessTermination) -> Void
     ) throws(ProcessLaunchFailure) -> LaunchedProcess {
+        let diagnostic = state.withLock { $0.outputDiagnostic }
         let result = state.withLock { state -> Result<Int32, ProcessLaunchFailure> in
             if let failure = state.nextFailure {
                 state.nextFailure = nil
@@ -55,7 +62,7 @@ public final class FakeProcessLauncher: ProcessLauncher {
             state.running[pid] = Running(output: output, onTermination: onTermination)
             return .success(pid)
         }
-        return LaunchedProcess(pid: try result.get(), outputDiagnostic: nil)
+        return LaunchedProcess(pid: try result.get(), outputDiagnostic: diagnostic)
     }
 
     /// Передаёт датаграмму вывода потребителю запущенного «процесса».

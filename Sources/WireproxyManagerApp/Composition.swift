@@ -82,19 +82,33 @@ final class Composition {
 }
 
 #if WPM_TEST_BUILD
-// MARK: - Временная связка для ранних проверок 1 и 2 (T043)
+// MARK: - Временная связка для ранних проверок (T043, T068)
 //
-// Есть только в тестовой сборке и удаляется в T087. Start и Stop идут напрямую
-// через адаптеры запуска, записи экземпляра, сведений о процессе и сигналов,
-// без супервизора. Собственной логики управления процессом здесь нет — только
-// вызовы протестированных компонентов.
+// Есть только в тестовой сборке и удаляется в T087. Супервизора ещё нет:
+// Start идёт через полную последовательность запуска `LaunchSequence` —
+// канонический снимок, предварительная проверка, проверка адресов, запись
+// намерения, — Stop отправляет `SIGINT` по токену. Собственной логики
+// управления процессом здесь нет — только вызовы протестированных компонентов.
 //
-// Связка запускает и берёт под управление только заглушку `FakeWireproxy` и
-// передаёт ей только искусственную конфигурацию: оба файла собраны вместе с
-// этой тестовой сборкой, их контрольные суммы записаны в её Info.plist. Пути
-// берутся из тестового домена настроек; имя файла и символические ссылки
-// значения не имеют — сверяется содержимое. Запуск эталонной сборки через
-// связку запрещён до перевода на последовательность запуска в T068.
+// По умолчанию связка запускает и берёт под управление только заглушку
+// `FakeWireproxy`, собранную вместе с этой тестовой сборкой: её контрольная
+// сумма записана в Info.plist. Другой исполняемый файл — эталонная сборка —
+// запускается, только если пользователь явно задал переменную
+// `WPM_EARLY_CHECK_ALLOW_REFERENCE=1`, и тоже только через `LaunchSequence`.
+// Пути берутся из тестового домена настроек.
+
+/// Собственные сообщения приложения, которые последовательность запуска
+/// записывает в лог: до истории 3 хранилища логов нет, связка их печатает.
+private struct EarlyCheckLogStore: LogStore {
+    func appendOutputLine(_ line: Data, receivedAt: Date) {}
+
+    func appendMessage(_ message: DiagnosticMessage, createdAt: Date) {
+        print("EarlyCheck: log: \(MessageCatalogue.text(for: message))")
+        fflush(stdout)
+    }
+
+    func latestRecords(limit: Int) -> [StoredLogRecord] { [] }
+}
 
 extension Composition {
     fileprivate func installEarlyCheck(directory: AppDirectory) {
@@ -106,9 +120,9 @@ extension Composition {
             print("EarlyCheck: \(text)")
             fflush(stdout)
         }
-        let start = NSMenuItem(title: "Start test stub", action: #selector(EarlyCheckWiring.start), keyEquivalent: "")
+        let start = NSMenuItem(title: "Start", action: #selector(EarlyCheckWiring.start), keyEquivalent: "")
         start.target = wiring
-        let stop = NSMenuItem(title: "Stop test stub", action: #selector(EarlyCheckWiring.stop), keyEquivalent: "")
+        let stop = NSMenuItem(title: "Stop", action: #selector(EarlyCheckWiring.stop), keyEquivalent: "")
         stop.target = wiring
         let header = NSMenuItem(title: "TEST BUILD — early checks", action: nil, keyEquivalent: "")
         header.isEnabled = false
@@ -116,7 +130,7 @@ extension Composition {
             menu.insertItem(item, at: index)
         }
         earlyCheck = wiring
-        // PID приложения нужен для проверки 2: аварийно завершается именно этот процесс.
+        // PID приложения нужен для проверки восстановления: аварийно завершается именно этот процесс.
         print("EarlyCheck: test build PID \(getpid()), app directory \(directory.url.path)")
         fflush(stdout)
         wiring.recover()
@@ -126,7 +140,7 @@ extension Composition {
         if arguments.contains("--early-check-start") { wiring.start() }
         if arguments.contains("--early-check-stop") {
             wiring.exitWhenStopped = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { wiring.stop() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { wiring.stopWhenStarted() }
         }
     }
 }
@@ -138,10 +152,16 @@ final class EarlyCheckWiring: NSObject {
     private let store: InstanceRecordFileStore
     /// Экземпляр под управлением: события завершения и очистка записи привязаны к нему.
     private let binding: InstanceBinding
+    /// Сборка последовательностей запуска — одна на всё время жизни связки:
+    /// предварительная проверка у всех команд Start общая.
+    private let sequences: SystemLaunchSequenceFactory
     private let inspector = SystemProcessInspector()
     private let sender = AuditTokenSignalSender()
-    private let launcher = FoundationProcessLauncher()
     private var exitMonitor: ProcessExitMonitor?
+    /// Последовательность запуска выполняется: команды Start и Stop не принимаются.
+    private var isStarting = false
+    /// Stop отправлен: завершение процесса — итог команды, а не сбой.
+    private var stopRequested = false
     var exitWhenStopped = false
 
     init(directory: AppDirectory, report: @escaping (String) -> Void) {
@@ -150,23 +170,31 @@ final class EarlyCheckWiring: NSObject {
         settings = UserDefaultsSettingsStore(suiteName: directory.url.appendingPathComponent("early-check-settings").path)
         store = InstanceRecordFileStore(directory: directory)
         binding = InstanceBinding(store: store)
+        sequences = SystemLaunchSequenceFactory(recordStore: store, logStore: EarlyCheckLogStore())
     }
 
     private var verifier: OwnershipVerifier {
         OwnershipVerifier(inspector: inspector, currentUserID: getuid())
     }
 
-    /// Файл из тестового домена настроек, содержимое которого совпадает с
-    /// контрольной суммой из Info.plist тестовой сборки.
-    private func knownFile(_ key: SettingsKey, checksumKey: String) -> TestBuildIsolation.KnownFile? {
-        guard let path = settings?.string(for: key) else { return nil }
-        return TestBuildIsolation.knownFile(
-            path: path, expectedSHA256: Bundle.main.object(forInfoDictionaryKey: checksumKey) as? String)
+    /// Исполняемый файл из тестового домена настроек и разрешение на его запуск.
+    private enum Executable {
+        /// Заглушка, собранная вместе с тестовой сборкой.
+        case knownStub(path: String)
+        /// Другой исполняемый файл; запуск разрешён пользователем явно.
+        case allowedOther(path: String)
+        case notAllowed
+        case notSet
     }
 
-    private var knownStub: TestBuildIsolation.KnownFile? { knownFile(.binaryPath, checksumKey: "WPMTestStubSHA256") }
-    private var knownConfiguration: TestBuildIsolation.KnownFile? {
-        knownFile(.configPath, checksumKey: "WPMTestConfigSHA256")
+    private var executable: Executable {
+        guard let path = settings?.string(for: .binaryPath) else { return .notSet }
+        let checksum = Bundle.main.object(forInfoDictionaryKey: "WPMTestStubSHA256") as? String
+        if let stub = TestBuildIsolation.knownFile(path: path, expectedSHA256: checksum) { return .knownStub(path: stub.path) }
+        guard ProcessInfo.processInfo.environment["WPM_EARLY_CHECK_ALLOW_REFERENCE"] == "1",
+            let canonical = SystemProcessInspector.canonicalPath(of: path)
+        else { return .notAllowed }
+        return .allowedOther(path: canonical)
     }
 
     /// При запуске приложения: запись экземпляра и проверка принадлежности.
@@ -179,9 +207,14 @@ final class EarlyCheckWiring: NSObject {
         case .unavailable:
             report("Instance record unavailable: record kept, Start blocked, no signals")
         case .record(let record):
-            // Под управление берётся только известная заглушка.
-            guard let stub = knownStub, record.executablePath == stub.path else {
-                return report("Instance record is not for the known test stub: record kept, Start blocked, no signals")
+            // Под управление берётся только процесс разрешённого исполняемого файла.
+            let allowedPath: String? =
+                switch executable {
+                case .knownStub(let path), .allowedOther(let path): path
+                case .notAllowed, .notSet: nil
+                }
+            guard record.executablePath == allowedPath else {
+                return report("Instance record is not for the allowed executable: record kept, Start blocked, no signals")
             }
             let marker = record.launchMarker
             // Подписка на завершение создаётся до подтверждения принадлежности.
@@ -189,7 +222,13 @@ final class EarlyCheckWiring: NSObject {
             switch verifier.check(record) {
             case .own(let owned):
                 if exitMonitor == nil { watchExit(of: owned.token.pid, marker: marker) }
-                adopt(owned, record: record, note: "recovered")
+                guard binding.begin(marker: marker), binding.confirm(marker: marker, token: owned.token) else { return }
+                let running = record.running(
+                    pid: owned.token.pid, pidVersion: owned.token.pidVersion, processStartTime: owned.traits.startTime)
+                if running != record, (try? store.save(running)) == nil {
+                    report("Instance record was not updated to running")
+                }
+                report("Running (PID \(owned.token.pid), pid version \(owned.token.pidVersion), recovered)")
             case .absent:
                 cancelExitMonitor()
                 let removed = (try? store.remove(ifLaunchMarkerIs: marker)) ?? false
@@ -205,83 +244,90 @@ final class EarlyCheckWiring: NSObject {
     }
 
     @objc func start() {
-        guard binding.marker == nil else { return report("Start ignored: an instance is already under control") }
+        guard !isStarting, binding.marker == nil else { return report("Start ignored: an instance is starting or under control") }
         guard case .absent = store.read() else { return report("Start refused: instance record exists") }
-        guard settings?.string(for: .binaryPath) != nil, settings?.string(for: .configPath) != nil else {
+        guard let config = settings?.string(for: .configPath) else {
             return report("Start refused: paths are not set in the test settings domain")
         }
-        guard let stub = knownStub else { return report("Start refused: the executable is not the known test stub") }
-        guard let configuration = knownConfiguration else {
-            return report("Start refused: the configuration is not the known artificial one")
+        let binary: String
+        switch executable {
+        case .notSet:
+            return report("Start refused: paths are not set in the test settings domain")
+        case .notAllowed:
+            return report("Start refused: the executable is not the known test stub")
+        case .knownStub(let path):
+            binary = path
+            report("Starting (known test stub)")
+        case .allowedOther(let path):
+            binary = path
+            report("Starting (another executable, allowed by WPM_EARLY_CHECK_ALLOW_REFERENCE)")
         }
-        guard let session = inspector.bootSessionUUID() else { return report("Start refused: boot session unavailable") }
 
-        // Запись намерения — до запуска процесса. Если сохранение не
-        // подтверждено, процесс не запускается.
+        // Маркер задаётся здесь: событие завершения приходит с маркером своего экземпляра.
         let marker = UUID().uuidString
-        let record = InstanceRecord.launching(
-            bootSessionUUID: session, launchMarker: marker, executablePath: stub.path, listeners: [], proxies: [])
-        do {
-            try store.save(record)
-        } catch {
-            // Запись этого запуска могла успеть появиться: процесса под неё нет.
-            _ = try? store.remove(ifLaunchMarkerIs: marker)
-            return report("Start failed: instance record was not saved, nothing was launched")
-        }
-        guard binding.begin(marker: marker) else { return report("Start ignored: an instance is already under control") }
-        let request = ProcessLaunchRequest(
-            executablePath: stub.path, arguments: ["-c", "/dev/stdin"],
-            environment: [OwnershipVerifier.markerVariable: marker], standardInput: configuration.contents,
-            workingDirectory: NSHomeDirectory())
-        do {
-            _ = try launcher.launch(request, output: DiscardingOutputConsumer()) { [weak self] termination in
+        guard binding.begin(marker: marker) else { return report("Start ignored: an instance is starting or under control") }
+        isStarting = true
+        stopRequested = false
+        let sequence = sequences.sequence(marker: marker)
+        // Предварительная проверка может занять до 10 секунд: меню при этом не останавливается.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let outcome = sequence.start(binaryPath: binary, configPath: config, output: DiscardingOutputConsumer()) { termination in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated { self?.processEnded(marker: marker, termination) }
                 }
             }
-        } catch {
-            _ = binding.end(marker: marker)
-            return report("Start failed: launch error")
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.finishStart(marker: marker, outcome) }
+            }
         }
+    }
 
-        // Подтверждение принадлежности: процесс находится по маркеру в окружении.
-        var check = verifier.check(record)
-        for _ in 0..<20 {
-            if case .own = check { break }
-            usleep(50_000)
-            check = verifier.check(record)
+    private func finishStart(marker: String, _ outcome: LaunchSequence.Outcome) {
+        isStarting = false
+        switch outcome {
+        case .launched(let process):
+            // Событие завершения, пришедшее во время запуска, последовательность
+            // передаёт до своего итога: тогда экземпляр уже отвязан, и итог не применяется.
+            guard let token = process.token, binding.confirm(marker: marker, token: token) else { return }
+            let listeners = process.listeners.map { "\($0.kind.rawValue) \($0.host):\($0.port)" }.joined(separator: ", ")
+            report("Running (PID \(token.pid), pid version \(token.pidVersion), started; listeners: \(listeners))")
+        case .refused(let notice):
+            _ = binding.end(marker: marker)
+            report("Stopped. Start refused: \(MessageCatalogue.text(for: notice.message))")
+        case .launchError(let message):
+            _ = binding.end(marker: marker)
+            report("Failed (launch error): \(MessageCatalogue.text(for: message))")
+        case .unconfirmed(let check):
+            // Процесс уже завершился: событие завершения обработано раньше итога.
+            guard binding.marker == marker else { return }
+            // Экземпляр остаётся привязанным без токена: сигналов нет, запись сохраняется.
+            report("Start failed: the process was not confirmed as own (\(check)); record kept, no signals")
         }
-        guard case .own(let owned) = check else {
-            return report("Start failed: the process was not confirmed as own (record kept, no signals)")
-        }
-        adopt(owned, record: record, note: "started")
     }
 
     @objc func stop() {
-        guard let marker = binding.marker, let token = binding.token else {
+        guard !isStarting, let marker = binding.marker, let token = binding.token else {
             report("Stop ignored: no process under control")
-            if exitWhenStopped { exit(0) }
+            if exitWhenStopped, !isStarting { exit(0) }
             return
         }
         // Сигнал — только по токену экземпляра.
         switch sender.send(.interrupt, to: token) {
-        case .delivered: report("Stopping (SIGINT sent by audit token to PID \(token.pid))")
-        case .noSuchProcess: processEnded(marker: marker, .unknown)
-        case .failed(let code): report("Stop failed: signal error \(code.map(String.init) ?? "unknown")")
+        case .delivered:
+            stopRequested = true
+            report("Stopping (SIGINT sent by audit token to PID \(token.pid))")
+        case .noSuchProcess:
+            stopRequested = true
+            processEnded(marker: marker, .unknown)
+        case .failed(let code):
+            report("Stop failed: signal error \(code.map(String.init) ?? "unknown")")
         }
     }
 
-    private func adopt(_ owned: OwnedProcess, record: InstanceRecord, note: String) {
-        let marker = record.launchMarker
-        guard binding.marker == marker || binding.begin(marker: marker),
-            binding.confirm(marker: marker, token: owned.token)
-        else { return report("Process ignored: another instance is under control") }
-        let running = record.running(
-            pid: owned.token.pid, pidVersion: owned.token.pidVersion, processStartTime: owned.traits.startTime)
-        if running != record, (try? store.save(running)) == nil {
-            report("Instance record was not updated to running")
-        }
-        report("Running (PID \(owned.token.pid), pid version \(owned.token.pidVersion), \(note))")
+    /// Stop после того, как последовательность запуска завершилась.
+    func stopWhenStarted() {
+        guard isStarting else { return stop() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.stopWhenStarted() }
     }
 
     private func watchExit(of pid: Int32, marker: String) {
@@ -302,11 +348,14 @@ final class EarlyCheckWiring: NSObject {
     private func processEnded(marker: String, _ termination: ProcessTermination) {
         guard binding.end(marker: marker) else { return }
         cancelExitMonitor()
-        switch termination {
-        case .exited(let code): report("Stopped (exit code \(code))")
-        case .signaled(let signal): report("Stopped (signal \(signal))")
-        case .unknown: report("Stopped (recovered process ended)")
-        }
+        let cause =
+            switch termination {
+            case .exited(let code): "exit code \(code)"
+            case .signaled(let signal): "signal \(signal)"
+            case .unknown: "recovered process ended"
+            }
+        report(stopRequested ? "Stopped (\(cause))" : "Failed: the process ended without a Stop command (\(cause))")
+        stopRequested = false
         if exitWhenStopped { exit(0) }
     }
 }

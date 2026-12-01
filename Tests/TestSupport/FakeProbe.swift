@@ -105,3 +105,31 @@ public final class FakeAddressProbe: AddressProbe {
         }
     }
 }
+
+/// Подставная предварительная проверка: процесс не запускается, запросы записываются.
+public final class FakePreflightRunner: PreflightRunner {
+    private struct State {
+        var results: [PreflightResult] = [.accepted]
+        var requests: [PreflightRequest] = []
+    }
+
+    private let state = Mutex(State())
+
+    public init() {}
+
+    /// Последовательность итогов; последний повторяется.
+    public func setResults(_ results: [PreflightResult]) {
+        state.withLock { $0.results = results }
+    }
+
+    public var requests: [PreflightRequest] { state.withLock { $0.requests } }
+
+    public func run(_ request: PreflightRequest) -> PreflightResult {
+        state.withLock { state in
+            state.requests.append(request)
+            let result = state.results.first ?? .accepted
+            if state.results.count > 1 { state.results.removeFirst() }
+            return result
+        }
+    }
+}

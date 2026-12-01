@@ -243,6 +243,34 @@ let configPath = arguments.firstIndex(of: "-c").flatMap { index in
 let input = configPath.flatMap { FileHandle(forReadingAtPath: $0)?.readDataToEndOfFile() } ?? Data()
 let control = (try? Data(contentsOf: controlURL)).flatMap { try? JSONDecoder().decode(Control.self, from: $0) }
 
+/// Источник событий SIGINT: корректная остановка, как у эталонной сборки.
+/// Возвращается, когда ядро уже учитывает сигналы для него: сигнал,
+/// отправленный после появления записи в журнале, не теряется.
+func armedInterruptSource(exitCode: Int32) -> any DispatchSourceSignal {
+    signal(SIGINT, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: DispatchQueue(label: "fake-wireproxy.interrupt"))
+    let armed = DispatchSemaphore(value: 0)
+    source.setEventHandler { exit(exitCode) }
+    source.setRegistrationHandler { armed.signal() }
+    source.resume()
+    armed.wait()
+    return source
+}
+
+/// Источник событий SIGINT живёт до конца работы заглушки.
+var interruptSource: (any DispatchSourceSignal)?
+
+// Обработка SIGINT готова до записи в журнал: тест отправляет сигнал, как
+// только видит запись. Перед `exec` сигнал не трогается: игнорирование
+// унаследовала бы новая программа.
+if !checkMode, control?.run?.execPath == nil {
+    if control?.run?.ignoreInterrupt == true {
+        signal(SIGINT, SIG_IGN)
+    } else {
+        interruptSource = armedInterruptSource(exitCode: control?.run?.exitCode ?? 0)
+    }
+}
+
 appendToJournal(
     JournalEntry(
         time: Date().timeIntervalSince1970,
@@ -271,8 +299,6 @@ if checkMode {
 
 let run = control?.run
 let exitCode = run?.exitCode ?? 0
-/// Источник событий SIGINT живёт до конца работы заглушки.
-var interruptSource: (any DispatchSourceSignal)?
 
 for line in run?.stderrLines ?? [] {
     writeAll(STDERR_FILENO, Data((line + "\n").utf8))
@@ -284,17 +310,6 @@ if let path = run?.execPath {
     pointers.append(nil)
     execv(path, pointers)
     exit(71)
-}
-
-if run?.ignoreInterrupt == true {
-    signal(SIGINT, SIG_IGN)
-} else {
-    // Корректная остановка по SIGINT, как у эталонной сборки.
-    signal(SIGINT, SIG_IGN)
-    let source = DispatchSource.makeSignalSource(signal: SIGINT, queue: .main)
-    source.setEventHandler { exit(exitCode) }
-    source.resume()
-    interruptSource = source
 }
 
 if let address = run?.httpProxy {
