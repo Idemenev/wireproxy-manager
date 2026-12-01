@@ -33,22 +33,36 @@ public enum ProcessTermination: Sendable, Equatable {
     case unknown
 }
 
-/// Процесс не удалось запустить. Из системной ошибки остаётся только код (R-26).
+/// Процесс не удалось запустить. Из системной ошибки остаются только
+/// категория и код (R-26); `nil`, если источник ошибки не известен.
 public struct ProcessLaunchFailure: Error, Sendable, Equatable {
-    public var systemErrorCode: Int32?
+    public var error: SystemErrorInfo?
 
-    public init(systemErrorCode: Int32?) {
-        self.systemErrorCode = systemErrorCode
+    public init(error: SystemErrorInfo?) {
+        self.error = error
+    }
+}
+
+/// Запущенный процесс.
+public struct LaunchedProcess: Sendable, Equatable {
+    public var pid: Int32
+    /// Запись приложения о буфере вывода меньше запрошенного либо `nil` (R-07).
+    public var outputDiagnostic: DiagnosticMessage?
+
+    public init(pid: Int32, outputDiagnostic: DiagnosticMessage?) {
+        self.pid = pid
+        self.outputDiagnostic = outputDiagnostic
     }
 }
 
 /// Порт запуска управляемого процесса (R-06, R-07).
 public protocol ProcessLauncher: Sendable {
-    /// Запускает процесс и возвращает его PID. Вывод процесса передаётся в `output`,
-    /// причина завершения — в `onTermination`, один раз.
+    /// Запускает процесс. Вывод процесса передаётся в `output`; после его
+    /// завершения потребитель получает конец вывода, затем `onTermination` —
+    /// причину завершения, один раз.
     func launch(
         _ request: ProcessLaunchRequest,
         output: any OutputConsumer,
         onTermination: @escaping @Sendable (ProcessTermination) -> Void
-    ) throws(ProcessLaunchFailure) -> Int32
+    ) throws(ProcessLaunchFailure) -> LaunchedProcess
 }

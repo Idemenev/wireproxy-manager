@@ -105,4 +105,55 @@ import WireproxySystem
         #expect(FileInstanceLock.forApplication(directory: directory).acquire() == .systemError(code: ENOTDIR))
         #expect(try Data(contentsOf: blocker).isEmpty)
     }
+
+    // MARK: - Символическая ссылка на месте файла блокировки
+
+    /// Имитация штатного хранилища: отдельный каталог приложения во временном каталоге теста.
+    static func standardStorage(in temporary: TemporaryDirectory) throws -> AppDirectory {
+        let directory = AppDirectory(
+            url: temporary.url.appendingPathComponent("Library/Application Support/WireproxyManager", isDirectory: true))
+        try directory.prepare()
+        return directory
+    }
+
+    /// Содержимое, права и время изменения файла.
+    static func fingerprint(_ url: URL) throws -> [String] {
+        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        return [
+            try Data(contentsOf: url).base64EncodedString(), "\(attributes[.posixPermissions] ?? "")",
+            "\(attributes[.modificationDate] ?? "")",
+        ]
+    }
+
+    @Test func lockFileThatIsASymbolicLinkIsRefusedAndItsTargetStaysUntouched() throws {
+        let temporary = try TemporaryDirectory()
+        let standard = try Self.standardStorage(in: temporary)
+        try Data("standard lock".utf8).write(to: standard.lockFileURL)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: standard.lockFileURL.path)
+        let before = try Self.fingerprint(standard.lockFileURL)
+        let directory = try Self.preparedDirectory(in: temporary)
+        try FileManager.default.createSymbolicLink(at: directory.lockFileURL, withDestinationURL: standard.lockFileURL)
+
+        let plain = FileInstanceLock(directory: directory)
+        let application = FileInstanceLock.forApplication(directory: directory)
+        #expect(plain.acquire() == .systemError(code: ELOOP))
+        #expect(application.acquire() == .systemError(code: ELOOP))
+
+        // Файл штатного хранилища прежний и не заблокирован; ссылка на месте.
+        #expect(try Self.fingerprint(standard.lockFileURL) == before)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: directory.lockFileURL.path) == standard.lockFileURL.path)
+        #expect(FileInstanceLock(directory: standard).acquire() == .acquired)
+    }
+
+    @Test func danglingLinkInPlaceOfTheLockFileIsRefusedAndCreatesNothing() throws {
+        let temporary = try TemporaryDirectory()
+        let standard = try Self.standardStorage(in: temporary)
+        let directory = try Self.preparedDirectory(in: temporary)
+        try FileManager.default.createSymbolicLink(at: directory.lockFileURL, withDestinationURL: standard.lockFileURL)
+
+        let lock = FileInstanceLock.forApplication(directory: directory)
+        #expect(lock.acquire() == .systemError(code: ELOOP))
+
+        #expect(try FileManager.default.contentsOfDirectory(atPath: standard.url.path).isEmpty)
+    }
 }

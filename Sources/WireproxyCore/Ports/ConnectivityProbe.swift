@@ -1,7 +1,7 @@
 import Foundation
 
 /// Вид прокси: тип секции конфигурации.
-public enum ProxyKind: String, Sendable, Hashable {
+public enum ProxyKind: String, Sendable, Hashable, Codable {
     case http
     case socks5
 }

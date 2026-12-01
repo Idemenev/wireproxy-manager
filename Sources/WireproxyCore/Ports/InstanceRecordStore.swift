@@ -3,11 +3,11 @@ import Foundation
 /// Итог чтения записи экземпляра (R-08). Файл, который не читается, — не
 /// отсутствие записи.
 public enum InstanceRecordReadResult: Sendable, Equatable {
-    /// Байты сохранённой записи; разбирает их логика.
-    case stored(Data)
+    /// Сохранённая запись, прошедшая разбор.
+    case record(InstanceRecord)
     /// Система подтвердила, что файла нет.
     case absent
-    /// Файл есть, но прочитать его не удалось.
+    /// Файл есть, но не читается, не разбирается либо содержит недопустимые значения.
     case unavailable
 }
 
@@ -25,7 +25,7 @@ public protocol InstanceRecordStore: Sendable {
     func read() -> InstanceRecordReadResult
 
     /// Атомарное сохранение: временный файл, сброс на диск, переименование, сброс каталога.
-    func save(_ record: Data) throws(InstanceRecordStoreFailure)
+    func save(_ record: InstanceRecord) throws(InstanceRecordStoreFailure)
 
     func remove() throws(InstanceRecordStoreFailure)
 }

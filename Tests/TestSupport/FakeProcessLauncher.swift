@@ -43,7 +43,7 @@ public final class FakeProcessLauncher: ProcessLauncher {
         _ request: ProcessLaunchRequest,
         output: any OutputConsumer,
         onTermination: @escaping @Sendable (ProcessTermination) -> Void
-    ) throws(ProcessLaunchFailure) -> Int32 {
+    ) throws(ProcessLaunchFailure) -> LaunchedProcess {
         let result = state.withLock { state -> Result<Int32, ProcessLaunchFailure> in
             if let failure = state.nextFailure {
                 state.nextFailure = nil
@@ -55,7 +55,7 @@ public final class FakeProcessLauncher: ProcessLauncher {
             state.running[pid] = Running(output: output, onTermination: onTermination)
             return .success(pid)
         }
-        return try result.get()
+        return LaunchedProcess(pid: try result.get(), outputDiagnostic: nil)
     }
 
     /// Передаёт датаграмму вывода потребителю запущенного «процесса».

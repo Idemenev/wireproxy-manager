@@ -57,8 +57,10 @@ public struct AppDirectory: Sendable, Equatable {
 
     /// Открывает файл каталога на чтение и запись, создавая его при отсутствии,
     /// и задаёт режим 0600. Дескриптор закрывает вызывающая сторона.
+    /// По символической ссылке переход не выполняется: ссылка на месте файла —
+    /// ошибка `ELOOP`, а файл, на который она указывает, не создаётся и не меняется.
     public func openFile(named name: String) -> Result<Int32, AppDirectoryFailure> {
-        let descriptor = open(url.appendingPathComponent(name).path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        let descriptor = open(url.appendingPathComponent(name).path, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else {
             return .failure(AppDirectoryFailure(systemErrorCode: errno))
         }

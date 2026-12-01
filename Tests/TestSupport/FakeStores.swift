@@ -25,7 +25,7 @@ public final class FakeSettingsStore: SettingsStore {
 public final class FakeInstanceRecordStore: InstanceRecordStore {
     public enum Operation: Sendable, Equatable {
         case read
-        case save(Data)
+        case save(InstanceRecord)
         case remove
     }
 
@@ -62,11 +62,11 @@ public final class FakeInstanceRecordStore: InstanceRecordStore {
         }
     }
 
-    public func save(_ record: Data) throws(InstanceRecordStoreFailure) {
+    public func save(_ record: InstanceRecord) throws(InstanceRecordStoreFailure) {
         let failure = state.withLock { state -> InstanceRecordStoreFailure? in
             state.operations.append(.save(record))
             if state.saveFailure == nil {
-                state.content = .stored(record)
+                state.content = .record(record)
             }
             return state.saveFailure
         }
