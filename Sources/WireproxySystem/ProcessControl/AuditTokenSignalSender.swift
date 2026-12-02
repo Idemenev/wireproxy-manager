@@ -14,13 +14,8 @@ public struct AuditTokenSignalSender: SignalSender {
         let words = token.words
         var audit = audit_token_t(
             val: (words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7]))
-        let number: Int32 =
-            switch signal {
-            case .interrupt: SIGINT
-            case .kill: SIGKILL
-            }
         errno = 0
-        let result = proc_signal_with_audittoken(&audit, number)
+        let result = proc_signal_with_audittoken(&audit, signal.number)
         if result == 0 { return .delivered }
         // Вызов возвращает код ошибки либо -1 с кодом в errno.
         let code = result > 0 ? result : errno

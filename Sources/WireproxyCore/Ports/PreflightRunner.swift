@@ -21,5 +21,19 @@ public struct PreflightRequest: Sendable, Equatable {
 /// `wireproxy -n -c /dev/stdin`. Вызов возвращается, когда процесс завершился
 /// либо был завершён по истечении предела времени.
 public protocol PreflightRunner: Sendable {
-    func run(_ request: PreflightRequest) -> PreflightResult
+    /// `isCancelled` — признак отмены ожидающего запуска (FR-066). Проверка
+    /// учитывает его до запуска своего процесса и сразу после получения его
+    /// токена: отмена, пришедшая раньше, чем токен стал известен, не теряется.
+    func run(_ request: PreflightRequest, isCancelled: @Sendable () -> Bool) -> PreflightResult
+
+    /// Завершает идущий процесс проверки: выход из приложения отменяет
+    /// ожидающий запуск (FR-066). Если проверка не идёт, ничего не делает.
+    func cancel()
+}
+
+extension PreflightRunner {
+    /// Проверка без отмены.
+    public func run(_ request: PreflightRequest) -> PreflightResult {
+        run(request, isCancelled: { false })
+    }
 }

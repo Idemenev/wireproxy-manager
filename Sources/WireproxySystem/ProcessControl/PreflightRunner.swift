@@ -48,6 +48,8 @@ public final class SystemPreflightRunner: PreflightRunner {
     private let sender: any SignalSender
     /// Процесс проверки запущен, и его завершение ещё не подтверждено.
     private let busy = Mutex(false)
+    /// Подтверждённый токен идущего процесса проверки: по нему проверка отменяется.
+    private let current = Mutex<ProcessToken?>(nil)
 
     /// Источник токена и отправка сигнала передаются параметрами, чтобы тесты
     /// могли проверить поведение при недоступном токене и отказе отправки.
@@ -63,13 +65,26 @@ public final class SystemPreflightRunner: PreflightRunner {
     /// Завершение прежнего процесса проверки ещё не подтверждено.
     public var isBusy: Bool { busy.withLock { $0 } }
 
-    public func run(_ request: PreflightRequest) -> PreflightResult {
+    /// Завершает идущий процесс проверки сигналом по его токену (FR-066). Без
+    /// подтверждённого токена сигнал не отправляется: отмену, пришедшую до
+    /// получения токена, учитывает сам вызов `run` по признаку `isCancelled`.
+    public func cancel() {
+        guard let token = current.withLock({ $0 }) else { return }
+        _ = sender.send(.kill, to: token)
+    }
+
+    public func run(_ request: PreflightRequest, isCancelled: @Sendable () -> Bool) -> PreflightResult {
         // Одновременно существует не больше одного процесса проверки.
         let acquired = busy.withLock { isBusy -> Bool in
             defer { isBusy = true }
             return !isBusy
         }
         guard acquired else { return .notStarted(nil) }
+        // Запуск отменён до начала проверки: её процесс не запускается (FR-066).
+        if isCancelled() {
+            busy.withLock { $0 = false }
+            return .notStarted(nil)
+        }
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: request.executablePath)
@@ -84,6 +99,7 @@ public final class SystemPreflightRunner: PreflightRunner {
         let exited = DispatchSemaphore(value: 0)
         process.terminationHandler = { finished in
             // Завершение подтверждено событием: следующая проверка разрешена.
+            self.current.withLock { $0 = nil }
             self.busy.withLock { $0 = false }
             exited.signal()
             Unmanaged.passUnretained(finished).release()
@@ -102,6 +118,13 @@ public final class SystemPreflightRunner: PreflightRunner {
         // всё это время PID принадлежал именно ему.
         var token = try? inspector.token(forPID: process.processIdentifier).get()
         if !process.isRunning { token = nil }
+        current.withLock { $0 = process.isRunning ? token : nil }
+        // Отмена могла прийти, пока токен ещё не был известен: тогда `cancel`
+        // сигнал не отправил. Признак проверяется после сохранения токена,
+        // поэтому отмену видит либо эта проверка, либо `cancel`.
+        if isCancelled(), let token, process.isRunning {
+            _ = sender.send(.kill, to: token)
+        }
         // Свой конец канала на запись закрывается: конец вывода наступит с завершением процесса.
         try? channel.fileHandleForWriting.close()
 
@@ -149,5 +172,12 @@ public final class SystemPreflightRunner: PreflightRunner {
         if process.terminationReason == .uncaughtSignal { return .rejected(.signal(status)) }
         let isAccepted = complete && status == 0 && output.withLock { $0.isConfigOK }
         return isAccepted ? .accepted : .rejected(.exitCode(status))
+    }
+}
+
+extension SystemPreflightRunner: StoredStateReporting {
+    /// Идёт ли процесс проверки и его токен (R-19): по одному значению.
+    public var storedState: [(name: String, value: Any)] {
+        [("busy", isBusy), ("current", current.withLock { $0 } as Any)]
     }
 }

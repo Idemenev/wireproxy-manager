@@ -103,3 +103,44 @@ public final class FakeMetricsReader: MetricsReader {
         }
     }
 }
+
+/// Подставное событие завершения процесса: подписки записываются, событие подаёт тест.
+public final class FakeProcessExitWatcher: ProcessExitWatcher {
+    private final class Subscription: ProcessExitSubscription {
+        let pid: Int32
+        let onExit: @Sendable () -> Void
+        let cancelled = Mutex(false)
+
+        init(pid: Int32, onExit: @escaping @Sendable () -> Void) {
+            self.pid = pid
+            self.onExit = onExit
+        }
+
+        func cancel() {
+            cancelled.withLock { $0 = true }
+        }
+    }
+
+    private let subscriptions = Mutex<[Subscription]>([])
+
+    public init() {}
+
+    /// PID всех подписок в порядке создания, включая снятые.
+    public var watched: [Int32] { subscriptions.withLock { $0.map(\.pid) } }
+    /// PID действующих подписок.
+    public var active: [Int32] {
+        subscriptions.withLock { $0.filter { !$0.cancelled.withLock { $0 } }.map(\.pid) }
+    }
+
+    public func watch(pid: Int32, onExit: @escaping @Sendable () -> Void) -> any ProcessExitSubscription {
+        let subscription = Subscription(pid: pid, onExit: onExit)
+        subscriptions.withLock { $0.append(subscription) }
+        return subscription
+    }
+
+    /// Процесс завершился: событие получают действующие подписки на этот PID.
+    public func fire(pid: Int32) {
+        let targets = subscriptions.withLock { $0.filter { $0.pid == pid && !$0.cancelled.withLock { $0 } } }
+        for target in targets { target.onExit() }
+    }
+}

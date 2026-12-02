@@ -34,11 +34,18 @@ public final class FakeInstanceRecordStore: InstanceRecordStore {
         var saveFailure: InstanceRecordStoreFailure?
         var removeFailure: InstanceRecordStoreFailure?
         var operations: [Operation] = []
+        var onSave: (@Sendable (InstanceRecord) -> Void)?
     }
 
     private let state = Mutex(State())
 
     public init() {}
+
+    /// Вызывается после каждого успешного сохранения: тест может приостановить
+    /// его либо подать событие в этот момент.
+    public func onSave(_ handler: (@Sendable (InstanceRecord) -> Void)?) {
+        state.withLock { $0.onSave = handler }
+    }
 
     public func setContent(_ content: InstanceRecordReadResult) {
         state.withLock { $0.content = content }
@@ -71,6 +78,7 @@ public final class FakeInstanceRecordStore: InstanceRecordStore {
             return state.saveFailure
         }
         if let failure { throw failure }
+        state.withLock { $0.onSave }?(record)
     }
 
     public func remove() throws(InstanceRecordStoreFailure) {

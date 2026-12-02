@@ -23,6 +23,10 @@ public struct SystemLaunchSequenceFactory: Sendable {
     /// Завершение процесса предварительной проверки ещё не подтверждено.
     public var isCheckPending: Bool { preflight.isBusy }
 
+    /// Предварительная проверка этой сборки: по ней выход из приложения
+    /// завершает идущий процесс проверки (FR-066).
+    public var preflightRunner: any PreflightRunner { preflight }
+
     /// Последовательность одного запуска; маркер экземпляра задаёт вызывающая сторона.
     public func sequence(marker: String) -> LaunchSequence {
         LaunchSequence(
@@ -33,4 +37,41 @@ public struct SystemLaunchSequenceFactory: Sendable {
             canonicalPath: { SystemProcessInspector.canonicalPath(of: $0) }, makeMarker: { marker },
             pause: { usleep(50_000) })
     }
+}
+
+/// Сборка супервизора из системных адаптеров: одна на всё время работы приложения.
+public enum SystemSupervisor {
+    /// Пауза между повторами проверки принадлежности при восстановлении (R-08).
+    public static let recoveryPause: TimeInterval = 0.5
+
+    public static func make(
+        directory: AppDirectory, settings: any SettingsStore, logStore: any LogStore,
+        preflight: SystemPreflightRunner = SystemPreflightRunner(),
+        makeOutput: @escaping @Sendable () -> any OutputConsumer = { DiscardingOutputConsumer() },
+        onChange: @escaping @Sendable (SupervisorStatus) -> Void = { _ in }
+    ) -> Supervisor {
+        let recordStore = InstanceRecordFileStore(directory: directory)
+        let inspector = SystemProcessInspector()
+        // Предварительная проверка общая для всех запусков и для выхода.
+        let sequences = SystemLaunchSequenceFactory(recordStore: recordStore, logStore: logStore, preflight: preflight)
+        return Supervisor(
+            makeSequence: { sequences.sequence(marker: $0) }, settings: settings, sender: AuditTokenSignalSender(),
+            inspector: inspector, preflight: sequences.preflightRunner, recordStore: recordStore, logStore: logStore,
+            clock: SystemClock(),
+            recovery: Recovery(
+                recordStore: recordStore, inspector: inspector, exitWatcher: SystemProcessExitWatcher(),
+                currentUserID: getuid(), pause: { Thread.sleep(forTimeInterval: recoveryPause) }),
+            makeOutput: makeOutput, onChange: onChange)
+    }
+}
+
+/// Хранилище логов до истории 3: записи отбрасываются.
+public struct DiscardingLogStore: LogStore {
+    public init() {}
+
+    public func appendOutputLine(_ line: Data, receivedAt: Date) {}
+
+    public func appendMessage(_ message: DiagnosticMessage, createdAt: Date) {}
+
+    public func latestRecords(limit: Int) -> [StoredLogRecord] { [] }
 }

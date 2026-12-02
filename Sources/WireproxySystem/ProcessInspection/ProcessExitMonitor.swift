@@ -6,7 +6,7 @@ import WireproxyCore
 /// восстановленный процесс (R-08). Подписка начинается при создании объекта,
 /// поэтому её можно создать до подтверждения принадлежности. Код завершения
 /// такого процесса недоступен.
-public final class ProcessExitMonitor: Sendable {
+public final class ProcessExitMonitor: ProcessExitSubscription {
     private let source: any DispatchSourceProcess
     private let onExit: @Sendable () -> Void
     /// Событие доставлено либо подписка снята.
@@ -51,5 +51,21 @@ public final class ProcessExitMonitor: Sendable {
         guard first else { return }
         source.cancel()
         onExit()
+    }
+}
+
+extension ProcessExitMonitor: StoredStateReporting {
+    /// Доставлено ли событие либо снята ли подписка (R-19): одно значение.
+    public var storedState: [(name: String, value: Any)] {
+        [("finished", finished.withLock { $0 })]
+    }
+}
+
+/// Событие завершения процесса средствами ядра (R-08).
+public struct SystemProcessExitWatcher: ProcessExitWatcher {
+    public init() {}
+
+    public func watch(pid: Int32, onExit: @escaping @Sendable () -> Void) -> any ProcessExitSubscription {
+        ProcessExitMonitor(pid: pid, onExit: onExit)
     }
 }

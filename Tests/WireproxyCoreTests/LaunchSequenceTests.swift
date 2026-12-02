@@ -64,10 +64,12 @@ import WireproxyCore
     struct RecordingPreflight: PreflightRunner {
         let inner: FakePreflightRunner
         let journal: Journal
-        func run(_ request: PreflightRequest) -> PreflightResult {
+        func run(_ request: PreflightRequest, isCancelled: @Sendable () -> Bool) -> PreflightResult {
             journal.add("preflight")
-            return inner.run(request)
+            return inner.run(request, isCancelled: isCancelled)
         }
+
+        func cancel() { inner.cancel() }
     }
 
     struct RecordingProbe: AddressProbe {
@@ -385,6 +387,199 @@ import WireproxyCore
 
         #expect(setup.start() == .unconfirmed(.absent))
         #expect(setup.terminations.withLock { $0 } == [.exited(code: 3)])
+    }
+
+    // MARK: - Подготовка и запуск раздельно (перезапуск, выход)
+
+    @Test func preparationRunsTheFirstThreeStepsAndLaunchTheRest() throws {
+        let setup = Setup()
+        let sequence = setup.sequence
+
+        // Подготовка — до остановки прежнего экземпляра: адреса и запись не трогаются.
+        let prepared = try sequence.prepare(binaryPath: Self.binary, configPath: Self.configPath).get()
+        #expect(setup.journal.all == ["read files", "preflight"])
+        #expect(prepared.executablePath == Self.executable)
+        #expect(prepared.configPath == Self.configPath)
+        #expect(prepared.snapshot.listeners == Self.listeners)
+        #expect(setup.store.content == .absent)
+
+        guard case .launched(let process) = sequence.launch(prepared, output: setup.output, onTermination: { _ in }) else {
+            Issue.record("the prepared snapshot was not launched")
+            return
+        }
+        #expect(
+            Array(setup.journal.all.dropFirst(2)) == [
+                "check addresses", "read files", "save record launching", "launch", "find by marker", "token", "traits", "token",
+                "save record running",
+            ])
+        #expect(process.identity == Self.runningRecord)
+        // Процесс получил те байты, что прошли проверку; повторной проверки не было.
+        #expect(setup.preflight.requests.count == 1)
+        #expect(setup.launcher.launches.first?.request.standardInput == prepared.snapshot.canonicalText)
+    }
+
+    @Test func preparationReportsTheRefusalAndStartsNothing() {
+        let refused = Setup(config: Self.wireguard + "[http]\nBindAddress = 0.0.0.0:18088\n")
+        guard case .failure(.refused(.configurationRefused)) = refused.sequence.prepare(binaryPath: Self.binary, configPath: Self.configPath) else {
+            Issue.record("the configuration was not refused")
+            return
+        }
+        #expect(refused.journal.all == ["read files"])
+
+        let rejected = Setup()
+        rejected.preflight.setResults([.timedOut])
+        #expect(
+            rejected.sequence.prepare(binaryPath: Self.binary, configPath: Self.configPath)
+                == .failure(.refused(.configurationRefused(.configurationCheckTimedOut(configFile: FilePath(Self.configPath))))))
+        #expect(Self.nothingStarted(rejected))
+    }
+
+    @Test func preparedSnapshotIsCheckedAgainIfTheFilesChangedBeforeTheLaunch() throws {
+        let setup = Setup()
+        let sequence = setup.sequence
+        let prepared = try sequence.prepare(binaryPath: Self.binary, configPath: Self.configPath).get()
+        // Файл изменён после подготовки: допустимое содержимое проверяется заново и запускается.
+        setup.reader.setFile(Self.wireguard + "[http]\nBindAddress = 127.0.0.1:18089\n", at: Self.configPath)
+
+        guard case .launched(let process) = sequence.launch(prepared, output: setup.output, onTermination: { _ in }) else {
+            Issue.record("the changed configuration was not launched")
+            return
+        }
+        #expect(
+            Array(setup.journal.all.prefix(7)) == [
+                "read files", "preflight", "check addresses", "read files", "read files", "preflight", "check addresses",
+            ])
+        #expect(process.listeners == [.init(kind: .http, host: "127.0.0.1", port: 18089)])
+        #expect(setup.preflight.requests.count == 2)
+
+        // Недопустимое содержимое блокирует запуск.
+        let blocked = Setup()
+        let blockedSequence = blocked.sequence
+        let earlier = try blockedSequence.prepare(binaryPath: Self.binary, configPath: Self.configPath).get()
+        blocked.reader.setFile(Self.wireguard + "[http]\nBindAddress = 0.0.0.0:18088\n", at: Self.configPath)
+        guard case .refused(.configurationRefused) = blockedSequence.launch(earlier, output: blocked.output, onTermination: { _ in }) else {
+            Issue.record("the invalid configuration was not refused")
+            return
+        }
+        #expect(Self.nothingStarted(blocked))
+    }
+
+    @Test func occupiedAddressIsFoundWhenThePreparedSnapshotIsLaunched() throws {
+        let setup = Setup()
+        let sequence = setup.sequence
+        let prepared = try sequence.prepare(binaryPath: Self.binary, configPath: Self.configPath).get()
+        setup.probe.setOccupied([ListenAddress(host: "127.0.0.1", port: 18088, transport: .tcp)])
+
+        let outcome = sequence.launch(prepared, output: setup.output, onTermination: { _ in })
+
+        #expect(outcome == .refused(.proxyAddressUnavailable(IPAddress("127.0.0.1").map { [SocketEndpoint(address: $0, port: 18088)] } ?? [])))
+        #expect(Self.nothingStarted(setup))
+    }
+
+    @Test func cancelledLaunchSavesNoRecordAndStartsNoProcess() throws {
+        let setup = Setup()
+        let sequence = setup.sequence
+        let prepared = try sequence.prepare(binaryPath: Self.binary, configPath: Self.configPath).get()
+
+        #expect(sequence.launch(prepared, cancellation: Self.cancelled(), output: setup.output, onTermination: { _ in }) == .cancelled)
+        #expect(Self.nothingStarted(setup))
+        #expect(setup.journal.all == ["read files", "preflight"])
+
+        // Отмена после проверки адресов и сверки, но до записи намерения.
+        let late = Setup()
+        let lateSequence = late.sequence
+        let latePrepared = try lateSequence.prepare(binaryPath: Self.binary, configPath: Self.configPath).get()
+        let afterTheComparison = LaunchCancellation()
+        late.reader.onRead { _ in afterTheComparison.cancel() }
+        let outcome = lateSequence.launch(latePrepared, cancellation: afterTheComparison, output: late.output, onTermination: { _ in })
+        #expect(outcome == .cancelled)
+        #expect(late.journal.all == ["read files", "preflight", "check addresses", "read files"])
+        #expect(Self.nothingStarted(late))
+    }
+
+    @Test func cancelledPreparationRunsNoCheck() {
+        // Отмена до предварительной проверки: процесс проверки не запускается.
+        let setup = Setup()
+        #expect(setup.sequence.prepare(binaryPath: Self.binary, configPath: Self.configPath, isCancelled: { true }) == .failure(.cancelled))
+        #expect(setup.journal.all == ["read files"])
+        #expect(setup.preflight.requests.isEmpty)
+        #expect(setup.logTexts.isEmpty)
+
+        // Через Start итог — «отменён», а не отказ.
+        let started = Setup()
+        let outcome = started.sequence.start(
+            binaryPath: Self.binary, configPath: Self.configPath, cancellation: Self.cancelled(), output: started.output,
+            onTermination: { _ in })
+        #expect(outcome == .cancelled)
+        #expect(started.journal.all == ["read files"])
+        #expect(Self.nothingStarted(started))
+    }
+
+    @Test func checkEndedByTheCancellationIsNotARefusal() {
+        // Отмена приходит, пока идёт проверка: её процесс завершён сигналом, но это не отказ конфигурации.
+        let setup = Setup()
+        let cancelled = Flag()
+        setup.preflight.setResults([.rejected(.signal(9))])
+        setup.preflight.onRun { cancelled.set() }
+
+        #expect(
+            setup.sequence.prepare(binaryPath: Self.binary, configPath: Self.configPath, isCancelled: { cancelled.isSet }) == .failure(.cancelled))
+
+        let started = Setup()
+        let late = LaunchCancellation()
+        started.preflight.setResults([.rejected(.signal(9))])
+        started.preflight.onRun { late.cancel() }
+        let outcome = started.sequence.start(
+            binaryPath: Self.binary, configPath: Self.configPath, cancellation: late, output: started.output, onTermination: { _ in })
+        #expect(outcome == .cancelled)
+        #expect(Self.nothingStarted(started))
+        #expect(started.logTexts.isEmpty)
+    }
+
+    @Test func launchCancelledWhileTheRecordWasBeingSavedStartsNoProcessAndRemovesItsRecord() throws {
+        // Отмена приходит после последней проверки перед шагом 6, во время сохранения записи намерения.
+        let setup = Setup()
+        let sequence = setup.sequence
+        let prepared = try sequence.prepare(binaryPath: Self.binary, configPath: Self.configPath).get()
+        let cancelled = LaunchCancellation()
+        setup.store.onSave { _ in cancelled.cancel() }
+
+        let outcome = sequence.launch(prepared, cancellation: cancelled, output: setup.output, onTermination: { _ in })
+
+        #expect(outcome == .cancelled)
+        #expect(
+            setup.journal.all == ["read files", "preflight", "check addresses", "read files", "save record launching", "remove record"])
+        #expect(setup.launcher.launches.isEmpty)
+        #expect(setup.store.content == .absent)
+    }
+
+    @Test func cancelledLaunchDoesNotRemoveTheRecordOfAnotherInstance() throws {
+        // К моменту отмены в хранилище запись другого экземпляра: она остаётся на месте.
+        let setup = Setup()
+        let sequence = setup.sequence
+        let prepared = try sequence.prepare(binaryPath: Self.binary, configPath: Self.configPath).get()
+        let foreign = InstanceRecord.launching(
+            bootSessionUUID: "TEST-BOOT-SESSION", launchMarker: "6F1B2C3D-0000-4000-8000-00000000F002", executablePath: Self.executable,
+            listeners: Self.listeners, proxies: [])
+        let cancelled = LaunchCancellation()
+        setup.store.onSave { [store = setup.store] _ in
+            store.setContent(.record(foreign))
+            cancelled.cancel()
+        }
+
+        let outcome = sequence.launch(prepared, cancellation: cancelled, output: setup.output, onTermination: { _ in })
+
+        #expect(outcome == .cancelled)
+        #expect(setup.launcher.launches.isEmpty)
+        #expect(setup.store.content == .record(foreign))
+        #expect(!setup.journal.all.contains("remove record"))
+    }
+
+    /// Отмена, принятая до начала операции.
+    static func cancelled() -> LaunchCancellation {
+        let cancellation = LaunchCancellation()
+        cancellation.cancel()
+        return cancellation
     }
 
     // MARK: - Отказ до запуска

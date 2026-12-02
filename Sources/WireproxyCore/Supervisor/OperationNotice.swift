@@ -1,6 +1,6 @@
 /// Ошибка операции (data-model.md `OperationNotice`): показывается отдельно от
 /// состояния процесса и новых состояний не вводит.
-public enum OperationNotice: Sendable, Hashable {
+public enum OperationNotice: Error, Sendable, Hashable {
     /// Процесс не завершился за 6 секунд (FR-057).
     case stopFailed
     /// Запуск невозможен из-за занятых адресов (FR-016, FR-058).

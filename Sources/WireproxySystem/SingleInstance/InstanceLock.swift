@@ -58,3 +58,10 @@ public final class FileInstanceLock: InstanceLock {
         return .acquired
     }
 }
+
+extension FileInstanceLock: StoredStateReporting {
+    /// Дескриптор удерживаемой блокировки (R-19): одно значение.
+    public var storedState: [(name: String, value: Any)] {
+        [("descriptor", descriptor.withLock { $0 } as Any)]
+    }
+}

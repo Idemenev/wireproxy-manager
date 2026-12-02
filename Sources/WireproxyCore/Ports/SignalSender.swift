@@ -1,9 +1,19 @@
+import Foundation
+
 /// Сигналы, которые приложение отправляет управляемому процессу (R-06).
 public enum ProcessSignal: Sendable, Equatable {
     /// Корректная остановка.
     case interrupt
     /// Принудительное завершение.
     case kill
+
+    /// Номер сигнала в системе: `SIGINT` либо `SIGKILL`.
+    public var number: Int32 {
+        switch self {
+        case .interrupt: SIGINT
+        case .kill: SIGKILL
+        }
+    }
 }
 
 /// Итог отправки сигнала (R-08).

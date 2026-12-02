@@ -3,7 +3,7 @@ import Testing
 import TestSupport
 import WireproxySystem
 
-/// Изоляция тестовой сборки приложения: каталог приложения и известные файлы.
+/// Изоляция тестовой сборки приложения: каталог приложения.
 @Suite struct TestBuildIsolationTests {
     /// Два независимых временных расположения: «временное» и «штатное».
     struct Layout {
@@ -109,58 +109,5 @@ import WireproxySystem
         #expect(roots.contains("/private/tmp"))
         #expect(roots.count == 2)
         #expect(roots.allSatisfy { $0.hasPrefix("/private/") && !$0.hasSuffix("/") })
-    }
-
-    // MARK: - Известные файлы
-
-    static let contents = Data("[Interface]\n# artificial test configuration\n".utf8)
-
-    @Test func fileWithTheExpectedContentsIsKnown() throws {
-        let temporary = try TemporaryDirectory()
-        let file = temporary.url.appendingPathComponent("test-config.ini")
-        try Self.contents.write(to: file)
-        let expected = TestBuildIsolation.sha256(Self.contents)
-        let canonical = try #require(SystemProcessInspector.canonicalPath(of: file.path))
-
-        #expect(expected.count == 64)
-        // Сумма пустых данных известна заранее.
-        #expect(TestBuildIsolation.sha256(Data()) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
-        let known = try #require(TestBuildIsolation.knownFile(path: file.path, expectedSHA256: expected))
-        #expect(known.path == canonical)
-        #expect(known.contents == Self.contents)
-        #expect(TestBuildIsolation.knownFile(path: file.path, expectedSHA256: expected.uppercased())?.path == canonical)
-    }
-
-    @Test func fileWithOtherContentsIsNotKnown() throws {
-        let temporary = try TemporaryDirectory()
-        let file = temporary.url.appendingPathComponent("test-config.ini")
-        try Data("[Interface]\nPrivateKey = something else\n".utf8).write(to: file)
-        let expected = TestBuildIsolation.sha256(Self.contents)
-
-        #expect(TestBuildIsolation.knownFile(path: file.path, expectedSHA256: expected) == nil)
-        // Без ожидаемой суммы известных файлов нет.
-        #expect(TestBuildIsolation.knownFile(path: file.path, expectedSHA256: nil) == nil)
-        #expect(TestBuildIsolation.knownFile(path: file.path, expectedSHA256: "") == nil)
-        #expect(TestBuildIsolation.knownFile(path: temporary.url.appendingPathComponent("missing").path, expectedSHA256: expected) == nil)
-        #expect(TestBuildIsolation.knownFile(path: temporary.url.path, expectedSHA256: expected) == nil)
-    }
-
-    @Test func testStubIsKnownByItsContentsAndNotByItsName() throws {
-        let fake = try FakeWireproxyInstallation()
-        let expected = TestBuildIsolation.sha256(try Data(contentsOf: fake.executableURL))
-        let links = try TemporaryDirectory()
-
-        let known = try #require(TestBuildIsolation.knownFile(path: fake.executableURL.path, expectedSHA256: expected))
-        #expect(known.path == fake.canonicalExecutablePath)
-
-        // Ссылка на заглушку разрешается: известен сам файл, а не ссылка.
-        let toStub = links.url.appendingPathComponent("stub-link")
-        try FileManager.default.createSymbolicLink(at: toStub, withDestinationURL: fake.executableURL)
-        #expect(TestBuildIsolation.knownFile(path: toStub.path, expectedSHA256: expected)?.path == fake.canonicalExecutablePath)
-
-        // Имя как у заглушки, а ведёт ссылка к другой программе.
-        let impostor = links.url.appendingPathComponent("FakeWireproxy")
-        try FileManager.default.createSymbolicLink(at: impostor, withDestinationURL: URL(fileURLWithPath: "/bin/sleep"))
-        #expect(TestBuildIsolation.knownFile(path: impostor.path, expectedSHA256: expected) == nil)
     }
 }

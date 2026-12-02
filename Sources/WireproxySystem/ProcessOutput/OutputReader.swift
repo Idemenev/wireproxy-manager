@@ -94,3 +94,10 @@ public struct DiscardingOutputConsumer: OutputConsumer {
 
     public func outputEnded() {}
 }
+
+extension OutputReader: StoredStateReporting {
+    /// Начато ли и окончено ли чтение (R-19): по одному значению.
+    public var storedState: [(name: String, value: Any)] {
+        state.withLock { [("started", $0.started), ("finished", $0.finished)] }
+    }
+}

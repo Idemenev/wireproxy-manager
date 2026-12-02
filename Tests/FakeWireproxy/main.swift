@@ -40,6 +40,13 @@ struct Control: Decodable {
         var outputBytes: Int?
         /// Не завершаться.
         var hang: Bool?
+        /// Перед ответом записать в файл заданное содержимое: изменение
+        /// конфигурации между проверкой и запуском.
+        var writeFilePath: String?
+        var writeFileContent: String?
+        /// Перед ответом заменить цель символической ссылки.
+        var relinkPath: String?
+        var relinkTarget: String?
     }
 
     var run: Run?
@@ -284,6 +291,17 @@ appendToJournal(
 
 if checkMode {
     let check = control?.check
+    if let path = check?.writeFilePath, let content = check?.writeFileContent {
+        let descriptor = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o600)
+        if descriptor >= 0 {
+            writeAll(descriptor, Data(content.utf8))
+            close(descriptor)
+        }
+    }
+    if let path = check?.relinkPath, let target = check?.relinkTarget {
+        unlink(path)
+        symlink(target, path)
+    }
     writeAll(STDOUT_FILENO, Data((check?.output ?? "Config OK\n").utf8))
     if let volume = check?.outputBytes, volume > 0 {
         let line = Data((String(repeating: "x", count: 1023) + "\n").utf8)

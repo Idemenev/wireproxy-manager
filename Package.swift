@@ -73,7 +73,7 @@ let package = Package(
         .testTarget(
             name: "AcceptanceTests",
             dependencies: [
-                "WireproxyCore", "WireproxySystem", "TestSupport",
+                "WireproxyCore", "WireproxySystem", "WireproxyManagerApp", "TestSupport",
                 "FakeWireproxy", "ProbeStubs", "CrashHarness", "wpm-config-check",
             ],
             path: "Tests/AcceptanceTests"

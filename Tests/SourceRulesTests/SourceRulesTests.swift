@@ -143,6 +143,78 @@ enum SourceRules {
         return found
     }
 
+    /// Запасной способ описи состояния (R-19): значение за `Mutex` отражению
+    /// языка недоступно, поэтому тип называет в `storedState` каждое такое
+    /// поле — по имени.
+    static let hiddenStateRule = "state behind Mutex is not named in storedState"
+
+    /// Поля, хранимые за `Mutex`, и поля, названные в `storedState`, — по типам одного файла.
+    struct HiddenState: Equatable {
+        /// Имя свойства либо, если за `Mutex` структура, имена её полей; со строкой объявления.
+        var fields: [String: (names: [String], line: Int)] = [:]
+        var reported: [String: [String]] = [:]
+
+        static func == (left: HiddenState, right: HiddenState) -> Bool {
+            left.fields.mapValues(\.names) == right.fields.mapValues(\.names) && left.reported == right.reported
+        }
+    }
+
+    /// Разбирает файл: свойства-члены типа вида `let name = Mutex…` и имена из `storedState`.
+    /// Локальный `Mutex` внутри функции — значение на стеке операции: его сверяют вручную (R-19).
+    static func hiddenState(in text: String) -> HiddenState {
+        let type = try! Regex(#"^(?:\w+ )*(?:class|struct|actor|enum|extension) (\w+)"#)
+        let member = try! Regex(#"^ {4}(?:[\w()]+ )*let (\w+) = Mutex\s*[<(](?:(\w+)\(\)\))?"#)
+        let field = try! Regex(#"^\s+var (\w+)\b"#)
+        let named = try! Regex(#"\("(\w+)","#)
+        let lines = strippingComments(text).components(separatedBy: "\n")
+        var state = HiddenState()
+        var current = ""
+        var inSnapshot = false
+        for (index, line) in lines.enumerated() {
+            if let match = line.firstMatch(of: type), let name = match.output[1].substring {
+                current = String(name)
+                inSnapshot = false
+            }
+            if let match = line.firstMatch(of: member), let name = match.output[1].substring {
+                var names = [String(name)]
+                if let group = match.output[2].substring {
+                    // За `Mutex` структура: поля — её переменные.
+                    let start = lines.firstIndex { $0.contains("struct \(group) {") } ?? lines.count
+                    let body = lines.dropFirst(start + 1).prefix { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("}") }
+                    names = body.compactMap { $0.firstMatch(of: field)?.output[1].substring.map(String.init) }
+                }
+                state.fields[current, default: ([], index + 1)].names += names
+            }
+            if line.contains("var storedState") { inSnapshot = true }
+            if inSnapshot {
+                state.reported[current, default: []] += line.matches(of: named).compactMap { $0.output[1].substring.map(String.init) }
+            }
+        }
+        return state
+    }
+
+    /// Типы, у которых поля за `Mutex` и поля, названные в `storedState`, не совпадают.
+    static func hiddenStateViolations(in files: [(path: String, text: String)]) -> [Violation] {
+        var found: [Violation] = []
+        for file in files {
+            let state = hiddenState(in: file.text)
+            for (type, fields) in state.fields.sorted(by: { $0.key < $1.key })
+            where Set(fields.names) != Set(state.reported[type] ?? []) {
+                found.append(Violation(rule: hiddenStateRule, file: file.path, line: fields.line))
+            }
+        }
+        return found
+    }
+
+    /// Поля за `Mutex` по типам во всех файлах.
+    static func hiddenStateFields(in files: [(path: String, text: String)]) -> [String: [String]] {
+        var fields: [String: [String]] = [:]
+        for file in files {
+            for (type, value) in hiddenState(in: file.text).fields { fields[type, default: []] += value.names }
+        }
+        return fields.mapValues { $0.sorted() }
+    }
+
     /// Все исходные файлы каталога `Sources/` репозитория с путями от его корня.
     static func repositorySources() throws -> [(path: String, text: String)] {
         let root = URL(fileURLWithPath: #filePath)
@@ -170,6 +242,59 @@ enum SourceRules {
 
         let violations = SourceRules.violations(in: files)
         #expect(violations.isEmpty, "\(violations.map(\.description).joined(separator: "\n"))")
+    }
+
+    @Test func stateBehindAMutexIsReportedForTheInventory() throws {
+        let sources = try SourceRules.repositorySources()
+        let violations = SourceRules.hiddenStateViolations(in: sources)
+        #expect(violations.isEmpty, "\(violations.map(\.description).joined(separator: "\n"))")
+
+        // Снимки привязаны к типам и полям: тот же перечень сверяет обход состояния
+        // (`StateInventoryTests.snapshots`). Новое поле за `Mutex` меняет его.
+        #expect(
+            SourceRules.hiddenStateFields(in: sources) == [
+                "LaunchCancellation": ["cancelled"],
+                "DeferredTermination": ["held", "isReleased"],
+                "SystemPreflightRunner": ["busy", "current"],
+                "ProcessExitMonitor": ["finished"],
+                "OutputReader": ["finished", "started"],
+                "FileInstanceLock": ["descriptor"],
+            ])
+    }
+
+    @Test func mutexWithoutStoredStateIsFlagged() {
+        let path = "Sources/WireproxyCore/Supervisor/Example.swift"
+        let hidden = "final class Example: Sendable {\n    private let count = Mutex(0)\n}\n"
+        #expect(
+            SourceRules.hiddenStateViolations(in: [(path, hidden)]) == [Violation(rule: SourceRules.hiddenStateRule, file: path, line: 2)])
+        #expect(SourceRules.hiddenStateViolations(in: [(path, "    private let token = Mutex<Int?>(nil)\n")]).count == 1)
+
+        // Снимок называет поле по имени; упоминание в комментарии объявлением не считается.
+        func snapshot(_ body: String) -> String {
+            "extension Example: StoredStateReporting {\n    var storedState: [(name: String, value: Any)] { \(body) }\n}\n"
+        }
+        #expect(SourceRules.hiddenStateViolations(in: [(path, hidden + snapshot(#"[("count", count.withLock { $0 })]"#))]).isEmpty)
+        #expect(SourceRules.hiddenStateViolations(in: [(path, hidden + "// var storedState\n")]).count == 1)
+        // Пустой снимок и снимок с другим именем поля не называют: это нарушение.
+        #expect(SourceRules.hiddenStateViolations(in: [(path, hidden + snapshot("[]"))]).count == 1)
+        #expect(SourceRules.hiddenStateViolations(in: [(path, hidden + snapshot(#"[("total", 0)]"#))]).count == 1)
+        // За `Mutex` структура: снимок называет каждое её поле.
+        let grouped = """
+            final class Example: Sendable {
+                private struct State {
+                    var started = false
+                    var finished = false
+                }
+
+                private let state = Mutex(State())
+            }
+
+            """
+        let both = snapshot(#"state.withLock { [("started", $0.started), ("finished", $0.finished)] }"#)
+        #expect(SourceRules.hiddenStateViolations(in: [(path, grouped + both)]).isEmpty)
+        #expect(SourceRules.hiddenStateViolations(in: [(path, grouped + snapshot(#"[("started", true)]"#))]).count == 1)
+        // `Mutex` только в комментарии состоянием не считается.
+        #expect(SourceRules.hiddenStateViolations(in: [(path, "// let count = Mutex(0)\nstruct Plain {}\n")]).isEmpty)
     }
 
     static func rules(violatedBy text: String, at path: String) -> Set<String> {

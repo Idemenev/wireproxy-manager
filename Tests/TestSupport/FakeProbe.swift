@@ -1,3 +1,4 @@
+import Foundation
 import Synchronization
 import WireproxyCore
 
@@ -111,6 +112,11 @@ public final class FakePreflightRunner: PreflightRunner {
     private struct State {
         var results: [PreflightResult] = [.accepted]
         var requests: [PreflightRequest] = []
+        var holds = false
+        var cancellations = 0
+        var waiting: DispatchSemaphore?
+        var cancelled = false
+        var onRun: (@Sendable () -> Void)?
     }
 
     private let state = Mutex(State())
@@ -122,14 +128,59 @@ public final class FakePreflightRunner: PreflightRunner {
         state.withLock { $0.results = results }
     }
 
-    public var requests: [PreflightRequest] { state.withLock { $0.requests } }
+    /// Вызывается в начале каждой проверки: тест может подать событие, пока она идёт.
+    public func onRun(_ handler: (@Sendable () -> Void)?) {
+        state.withLock { $0.onRun = handler }
+    }
 
-    public func run(_ request: PreflightRequest) -> PreflightResult {
-        state.withLock { state in
+    /// Проверка «идёт», пока тест не вызовет `resume` либо приложение — `cancel`.
+    public func hold() {
+        state.withLock { $0.holds = true }
+    }
+
+    /// Завершает удерживаемую проверку её обычным итогом.
+    public func resume() {
+        let waiting = state.withLock { state -> DispatchSemaphore? in
+            state.holds = false
+            return state.waiting
+        }
+        waiting?.signal()
+    }
+
+    public var requests: [PreflightRequest] { state.withLock { $0.requests } }
+    public var cancellations: Int { state.withLock { $0.cancellations } }
+    /// Проверка начата и удерживается.
+    public var isRunning: Bool { state.withLock { $0.waiting != nil } }
+
+    public func run(_ request: PreflightRequest, isCancelled: @Sendable () -> Bool) -> PreflightResult {
+        state.withLock { $0.onRun }?()
+        let waiting = state.withLock { state -> DispatchSemaphore? in
             state.requests.append(request)
+            state.cancelled = false
+            guard state.holds else { return nil }
+            let semaphore = DispatchSemaphore(value: 0)
+            state.waiting = semaphore
+            return semaphore
+        }
+        waiting?.wait()
+        return state.withLock { state in
+            state.waiting = nil
+            // Завершённый по отмене процесс проверки — завершение по сигналу.
+            if state.cancelled { return .rejected(.signal(9)) }
             let result = state.results.first ?? .accepted
             if state.results.count > 1 { state.results.removeFirst() }
             return result
         }
+    }
+
+    public func cancel() {
+        let waiting = state.withLock { state -> DispatchSemaphore? in
+            state.cancellations += 1
+            guard let waiting = state.waiting else { return nil }
+            state.cancelled = true
+            state.holds = false
+            return waiting
+        }
+        waiting?.signal()
     }
 }

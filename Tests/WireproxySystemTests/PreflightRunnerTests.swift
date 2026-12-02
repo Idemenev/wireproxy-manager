@@ -118,10 +118,18 @@ import WireproxySystem
 
         // Пока процесс проверки работает: у него отдельный канал вывода, а не пара сокетов.
         let entry = try #require(try fake.waitForJournal(count: 1).first)
-        var descriptors = [proc_fdinfo](repeating: proc_fdinfo(), count: 64)
-        let bytes = proc_pidinfo(
-            entry.pid, PROC_PIDLISTFDS, 0, &descriptors, Int32(descriptors.count * MemoryLayout<proc_fdinfo>.size))
-        let listed = descriptors.prefix(max(0, Int(bytes)) / MemoryLayout<proc_fdinfo>.size)
+        // Запись в журнале видна чуть раньше, чем заглушка закрывает его файл:
+        // перечень дескрипторов читается, пока в нём не останутся только её каналы.
+        var listed: ArraySlice<proc_fdinfo> = []
+        let settled = Date().addingTimeInterval(1)
+        repeat {
+            var descriptors = [proc_fdinfo](repeating: proc_fdinfo(), count: 64)
+            let bytes = proc_pidinfo(
+                entry.pid, PROC_PIDLISTFDS, 0, &descriptors, Int32(descriptors.count * MemoryLayout<proc_fdinfo>.size))
+            listed = descriptors.prefix(max(0, Int(bytes)) / MemoryLayout<proc_fdinfo>.size)
+            if listed.count == 3 { break }
+            usleep(5000)
+        } while Date() < settled
         #expect(listed.map(\.proc_fd).sorted() == [0, 1, 2])
         #expect(listed.allSatisfy { $0.proc_fdtype == UInt32(PROX_FDTYPE_PIPE) })
         #expect(FakeWireproxyInstallation.processExists(entry.pid))
@@ -237,6 +245,106 @@ import WireproxySystem
         try fake.writeControl("{}")
         #expect(runner.run(Self.request(fake)) == .accepted)
         #expect(try fake.journal().count == 2)
+    }
+
+    @Test func cancelEndsTheRunningCheckByItsToken() throws {
+        let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.hanging)
+        defer { Self.cleanUp(fake) }
+        let runner = SystemPreflightRunner()
+        let request = Self.request(fake)
+        let finished = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var result: PreflightResult?
+        let started = Date()
+        Thread.detachNewThread {
+            result = runner.run(request)
+            finished.signal()
+        }
+        let entry = try #require(try fake.waitForJournal(count: 1).first)
+        // Токен процесса проверки получен сразу после запуска.
+        let deadline = Date().addingTimeInterval(2)
+        while !runner.isBusy, Date() < deadline { usleep(5000) }
+        usleep(100_000)
+
+        // Выход из приложения отменяет ожидающий запуск: проверка завершается, не дожидаясь предела времени.
+        runner.cancel()
+
+        #expect(finished.wait(timeout: .now() + 5) == .success)
+        #expect(Date().timeIntervalSince(started) < 6)
+        #expect(result == .rejected(.signal(SIGKILL)))
+        #expect(!FakeWireproxyInstallation.processExists(entry.pid))
+        #expect(!runner.isBusy)
+        // Отмена без идущей проверки ничего не делает.
+        runner.cancel()
+        try fake.writeControl("{}")
+        #expect(runner.run(request) == .accepted)
+    }
+
+    /// Источник сведений, у которого чтение токена можно приостановить.
+    struct PausingInspector: ProcessInspector {
+        let inner = SystemProcessInspector()
+        let tokenRead: Pause
+
+        func token(forPID pid: Int32) -> Result<ProcessToken, ProcessLookupFailure> {
+            tokenRead.hit()
+            return inner.token(forPID: pid)
+        }
+        func traits(forPID pid: Int32) -> Result<ProcessTraits, ProcessLookupFailure> { inner.traits(forPID: pid) }
+        func processIDs(executablePath: String) -> Result<[Int32], ProcessLookupFailure> {
+            inner.processIDs(executablePath: executablePath)
+        }
+        func bootSessionUUID() -> String? { inner.bootSessionUUID() }
+    }
+
+    @Test func cancelledBeforeTheStartLaunchesNoCheckProcess() throws {
+        let fake = try FakeWireproxyInstallation()
+        defer { Self.cleanUp(fake) }
+        let runner = SystemPreflightRunner()
+
+        // Запуск отменён до начала проверки: её процесс не запускается.
+        #expect(runner.run(Self.request(fake), isCancelled: { true }) == .notStarted(nil))
+
+        #expect(try fake.journal().isEmpty)
+        #expect(!runner.isBusy)
+        #expect(runner.run(Self.request(fake)) == .accepted)
+    }
+
+    @Test func cancellationThatArrivesBeforeTheTokenIsKnownEndsTheCheck() throws {
+        let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.hanging)
+        defer { Self.cleanUp(fake) }
+        let tokenRead = Pause()
+        tokenRead.arm()
+        // Сигналы записываются и отправляются настоящим способом — по токену.
+        let sender = FakeSignalSender()
+        sender.onSend { sent in _ = AuditTokenSignalSender().send(sent.signal, to: sent.token) }
+        let runner = SystemPreflightRunner(timeLimit: 4, inspector: PausingInspector(tokenRead: tokenRead), sender: sender)
+        let request = Self.request(fake)
+        let cancelled = Flag()
+        let finished = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var result: PreflightResult?
+        Thread.detachNewThread {
+            result = runner.run(request, isCancelled: { cancelled.isSet })
+            finished.signal()
+        }
+        // Процесс проверки запущен, его токен ещё не получен.
+        let deadline = Date().addingTimeInterval(2)
+        while !tokenRead.isEntered, Date() < deadline { usleep(5000) }
+        #expect(tokenRead.isEntered)
+
+        // Выход: отмена выставлена, но разовая отмена без токена сигнал не отправляет.
+        cancelled.set()
+        runner.cancel()
+        #expect(sender.sent.isEmpty)
+        tokenRead.release()
+
+        // Токен получен — проверка завершена сразу, а не по пределу времени.
+        #expect(finished.wait(timeout: .now() + 2) == .success)
+        #expect(result == .rejected(.signal(SIGKILL)))
+        #expect(sender.sent.map(\.signal) == [.kill])
+        let pid = try #require(sender.sent.first?.token.pid)
+        #expect(!FakeWireproxyInstallation.processExists(pid))
+        #expect(!runner.isBusy)
     }
 
     // MARK: - Объём сохраняемого вывода

@@ -1,11 +1,9 @@
-import CryptoKit
 import Foundation
 
 /// Изоляция явно выделенной тестовой сборки приложения (`WPM_TEST_BUILD`).
 ///
-/// Тестовая сборка работает только в отдельном временном каталоге и запускает
-/// только файлы с заранее известным содержимым. Проверки только читают
-/// сведения о файлах; обычная сборка приложения этот код не вызывает.
+/// Тестовая сборка работает только в отдельном временном каталоге. Проверка
+/// только читает сведения о файлах; обычная сборка приложения этот код не вызывает.
 public enum TestBuildIsolation {
     /// Почему каталог не годится как каталог приложения тестовой сборки.
     public enum Failure: Error, Sendable, Equatable {
@@ -20,17 +18,6 @@ public enum TestBuildIsolation {
         /// Каталог совпадает со штатным каталогом приложения, лежит в нём либо содержит его.
         case overlapsStandardDirectory
     }
-
-    /// Файл с известным содержимым.
-    public struct KnownFile: Sendable, Equatable {
-        /// Канонический путь: символические ссылки разрешены.
-        public var path: String
-        /// Байты, контрольная сумма которых проверена.
-        public var contents: Data
-    }
-
-    /// Наибольший размер файла, содержимое которого сверяется.
-    private static let sizeLimit: Int64 = 64 << 20
 
     /// Проверяет каталог приложения для тестовой сборки и возвращает его
     /// канонический путь. Каталог должен существовать, принадлежать текущему
@@ -59,26 +46,6 @@ public enum TestBuildIsolation {
     /// каталог временных файлов пользователя.
     public static func systemTemporaryRoots() -> [String] {
         ["/tmp", NSTemporaryDirectory()].compactMap(SystemProcessInspector.canonicalPath(of:))
-    }
-
-    /// Файл с известным содержимым: после разрешения символических ссылок это
-    /// обычный файл, SHA-256 которого равен ожидаемому. Имя файла значения не
-    /// имеет. Без ожидаемой суммы известных файлов нет.
-    public static func knownFile(path: String, expectedSHA256: String?) -> KnownFile? {
-        guard let expectedSHA256, !expectedSHA256.isEmpty,
-            let canonical = SystemProcessInspector.canonicalPath(of: path)
-        else { return nil }
-        var status = stat()
-        guard lstat(canonical, &status) == 0, status.st_mode & S_IFMT == S_IFREG, status.st_size <= sizeLimit,
-            let contents = FileManager.default.contents(atPath: canonical),
-            sha256(contents) == expectedSHA256.lowercased()
-        else { return nil }
-        return KnownFile(path: canonical, contents: contents)
-    }
-
-    /// SHA-256 в шестнадцатеричной записи строчными буквами.
-    public static func sha256(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
     /// Лежит ли `path` строго внутри каталога `directory`; пути канонические.

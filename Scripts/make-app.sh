@@ -36,9 +36,7 @@ cp "$ROOT/App/Info.plist" "$APP/Contents/Info.plist"
 if [ -n "$BUNDLE_ID" ]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP/Contents/Info.plist"
 
-    # По умолчанию тестовая сборка запускает только заглушку, собранную вместе
-    # с ней: её контрольная сумма записывается в Info.plist до подписи. Копии
-    # заглушки и искусственной конфигурации кладутся в build/early-check.
+    # Для ручных проверок рядом кладутся заглушка и искусственная конфигурация.
     swift build -c release "${BUILD_OPTIONS[@]}" --product FakeWireproxy
     KIT="$ROOT/build/early-check"
     rm -rf "$KIT"
@@ -47,9 +45,6 @@ if [ -n "$BUNDLE_ID" ]; then
     cp "$ROOT/Tests/Fixtures/valid-single-proxy.ini" "$KIT/test-config.ini"
     # Файл конфигурации, доступный группе или остальным, приложение не принимает.
     chmod 600 "$KIT/test-config.ini"
-    /usr/libexec/PlistBuddy \
-        -c "Add :WPMTestStubSHA256 string $(shasum -a 256 "$KIT/FakeWireproxy" | cut -d ' ' -f 1)" \
-        "$APP/Contents/Info.plist"
 fi
 cp "$BINARY" "$APP/Contents/MacOS/WireproxyManager"
 
