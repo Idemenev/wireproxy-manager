@@ -92,6 +92,43 @@ public struct FakeWireproxyInstallation: Sendable {
         return try data.split(separator: 0x0A).map { try JSONDecoder().decode(ProxyConnection.self, from: Data($0)) }
     }
 
+    /// Итог записей заглушки в stderr (`run.writes`).
+    public struct WritesReport: Decodable, Sendable {
+        public var calls: Int
+        public var failures: Int
+        public var firstFailureErrno: Int32?
+        public var longestCallNanoseconds: UInt64
+        /// Монотонное время (`DispatchTime`) начала первого и конца последнего вызова записи.
+        public var firstCallStartedNanoseconds: UInt64?
+        public var lastCallEndedNanoseconds: UInt64?
+        public var entries: Int
+        /// По каждой выполненной записи списка: число отклонённых вызовов и код первой ошибки.
+        public var entryFailures: [Int]
+        public var entryErrnos: [Int32?]
+        public var finished: Bool
+    }
+
+    /// Ждёт, пока заглушка не выполнит `entries` записей из `run.writes` (по умолчанию — все);
+    /// `nil` — не выполнила за `timeout`.
+    public func waitForWrites(entries: Int? = nil, timeout: TimeInterval = 30) -> WritesReport? {
+        let url = directory.url.appendingPathComponent("fake-wireproxy.writes.json")
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if let data = try? Data(contentsOf: url), let report = try? JSONDecoder().decode(WritesReport.self, from: data),
+                entries.map({ report.entries >= $0 }) ?? report.finished
+            {
+                return report
+            }
+            usleep(10_000)
+        }
+        return nil
+    }
+
+    /// Убирает итог прежних записей перед новым запуском заглушки.
+    public func removeWritesReport() {
+        try? FileManager.default.removeItem(at: directory.url.appendingPathComponent("fake-wireproxy.writes.json"))
+    }
+
     /// Порты клиентов, закрывших соединение с молчащим прокси.
     public func closedClientPorts() -> [UInt16] {
         let url = directory.url.appendingPathComponent("fake-wireproxy.closures.txt")

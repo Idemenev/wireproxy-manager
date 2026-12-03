@@ -119,16 +119,33 @@ public final class FakeInstanceLock: InstanceLock {
 /// Подставное хранилище логов в памяти.
 public final class FakeLogStore: LogStore {
     private let records = Mutex<[StoredLogRecord]>([])
+    /// Задержанная запись сообщений приложения: так тест воспроизводит медленный диск.
+    private let held = Mutex<DispatchSemaphore?>(nil)
 
     public init() {}
 
     public var allRecords: [StoredLogRecord] { records.withLock { $0 } }
+
+    /// Запись сообщений приложения ждёт, пока тест не вызовет `releaseMessages`.
+    public func holdMessages() { held.withLock { $0 = DispatchSemaphore(value: 0) } }
+
+    public func releaseMessages() {
+        let gate = held.withLock { gate -> DispatchSemaphore? in
+            defer { gate = nil }
+            return gate
+        }
+        gate?.signal()
+    }
 
     public func appendOutputLine(_ line: Data, receivedAt: Date) {
         records.withLock { $0.append(StoredLogRecord(timestamp: receivedAt, source: .wireproxy, text: line)) }
     }
 
     public func appendMessage(_ message: DiagnosticMessage, createdAt: Date) {
+        if let gate = held.withLock({ $0 }) {
+            gate.wait()
+            gate.signal()
+        }
         let text = Data(MessageCatalogue.text(for: message).utf8)
         records.withLock { $0.append(StoredLogRecord(timestamp: createdAt, source: .manager, text: text)) }
     }

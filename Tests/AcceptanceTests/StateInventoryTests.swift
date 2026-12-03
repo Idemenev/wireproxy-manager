@@ -51,6 +51,10 @@ import WireproxySystem
         case proxyParameters
         /// Объекты AppKit списком: строки меню.
         case interfaceList
+        /// «Состояние хранилища логов»: одно значение, определяется при запуске приложения.
+        case logStorage
+        /// «Буфер окна логов»: последние 500 записей; только при открытом окне.
+        case logWindow
     }
 
     /// Граница строки «Буфер чтения вывода процесса», байт.
@@ -65,6 +69,7 @@ import WireproxySystem
             "status": .processState,
             "quitRequestedByUser": .operation,
             "instanceLock": .component, "statusItem": .component, "settingsWindow": .component,
+            "logStore": .component, "logFeed": .component, "logWindow": .component,
             "supervisor": .actor, "settingsStore": .settings,
             // Копия состояний соединения, опубликованных планировщиком: по ней строятся строки прокси.
             "connectivity": .connectivity, "scheduler": .actor, "wakeObserver": .component,
@@ -84,9 +89,22 @@ import WireproxySystem
         "StatusItemController": ["item": .interface, "actions": .dependency, "items": .component, "proxyItems": .interfaceList],
         "MenuItems": [
             "menu": .interface, "status": .interface, "notice": .interface, "hint": .interface, "proxiesStart": .interface,
-            "start": .interface, "stop": .interface, "restart": .interface, "checkNow": .interface, "settings": .interface,
-            "quit": .interface,
+            "start": .interface, "stop": .interface, "restart": .interface, "checkNow": .interface, "viewLogs": .interface,
+            "settings": .interface, "quit": .interface,
         ],
+        // Логи (история 3): хранилище, новые записи для открытого окна, окно.
+        "SegmentedLogStore": [
+            "state": .logStorage, "isWritable": .logStorage, "directory": .operation, "segments": .operation, "current": .operation,
+            "isStopped": .operation, "onChange": .dependency, "files": .dependency,
+        ],
+        "LogFeed": [
+            "isOpen": .operation, "through": .operation, "isStale": .operation, "records": .operation,
+            "isScheduled": .operation, "deliver": .dependency,
+        ],
+        "LogWindowController": ["store": .dependency, "feed": .dependency, "model": .logWindow, "view": .component],
+        "LogWindowView": ["statusLine": .interface, "text": .interface, "scroll": .interface],
+        "LogPipeline": ["store": .dependency, "state": .logStorage, "clock": .dependency, "assembler": .operation],
+        "QueuedLogStore": ["store": .dependency, "queue": .dependency, "pending": .operation],
         "SettingsWindowController": ["store": .settings, "onChange": .dependency, "view": .component],
         "SettingsView": ["binary": .component, "configuration": .component, "checkURL": .interface, "checkURLMessage": .interface],
         "PathRow": ["label": .interface, "path": .interface, "button": .interface],
@@ -146,6 +164,10 @@ import WireproxySystem
         "CheckGate": [
             "pending", "wasInterrupted", "running", "runningSince", "period", "permit", "startNotAfter", "isWakePending", "isPreparingRestart",
         ],
+        "SegmentedLogStore": ["segments", "current", "isStopped"],
+        "LogPipeline": ["assembler"],
+        "QueuedLogStore": ["pending"],
+        "LogFeed": ["isOpen", "through", "isStale", "records", "isScheduled"],
     ]
 
     /// Служебное значение текущей операции: зачем хранится и в каких границах.
@@ -239,6 +261,34 @@ import WireproxySystem
         "FileInstanceLock.descriptor": .init(
             purpose: "дескриптор файла удерживаемой блокировки единственного экземпляра (R-09)",
             bound: "одно значение; до конца работы приложения"),
+        "SegmentedLogStore.directory": .init(
+            purpose: "дескриптор проверенного каталога `Logs/`: сегменты создаются и читаются относительно него (R-14)",
+            bound: "одно значение; до конца работы приложения"),
+        "SegmentedLogStore.segments": .init(
+            purpose: "номера и размеры сегментов на диске: по ним соблюдаются пределы FR-035", bound: "не больше 11 сегментов",
+            limit: 11),
+        "SegmentedLogStore.isStopped": .init(
+            purpose: "часть записи не убрана из сегмента: учёт размера недостоверен, запись выключена до следующего запуска",
+            bound: "одно значение"),
+        "SegmentedLogStore.current": .init(
+            purpose: "дескриптор последнего сегмента, открытого для дописывания", bound: "одно значение"),
+        "LogPipeline.assembler": .init(
+            purpose: "«Буфер сборки строки»: незавершённая строка вывода и признак пропуска (R-14)",
+            bound: "65 536 байт; пока процесс работает"),
+        "QueuedLogStore.pending": .init(
+            purpose: "длина очереди записей приложения, переданных и ещё не записанных; не счётчик событий",
+            bound: "не больше 64 сообщений; при работающем диске — ноль"),
+        "LogFeed.isOpen": .init(purpose: "окно логов открыто: новые записи передаются ему", bound: "одно значение"),
+        "LogFeed.through": .init(
+            purpose: "конец хранилища на момент снимка окна: записи до него уже показаны",
+            bound: "одно значение; только при открытом окне"),
+        "LogFeed.isStale": .init(
+            purpose: "сегменты удалены после снимка окна: окно берёт снимок заново", bound: "одно значение; только при открытом окне"),
+        "LogFeed.records": .init(
+            purpose: "«Буфер окна логов»: новые записи до ближайшего обновления окна", bound: "до 500 записей; только при открытом окне",
+            limit: 500),
+        "LogFeed.isScheduled": .init(
+            purpose: "обновление окна уже поставлено в главную очередь: второе не ставится", bound: "одно значение"),
         "Composition.quitRequestedByUser": .init(
             purpose: "выход запрошен командой Quit, а не системой (R-21)",
             bound: "одно значение; выставляется и снимается при обработке одной команды Quit"),
@@ -260,6 +310,10 @@ import WireproxySystem
         ("proxies", 1), ("endpoints", 1), ("outcomes", 1), ("requests", 1), (".lastResult", 1),
         // Строки меню: строка и пояснение на прокси.
         ("proxyItems", 2),
+        // Логи: сегменты хранилища; записи окна и записи до обновления окна.
+        ("segments", 11), ("records", 500),
+        // Байты незавершённой строки и текста записи: не больше предела записи (FR-035, R-14).
+        ("pending.bytes", LineAssembler.limit), ("text.bytes", LogRecord.limit),
     ]
 
     /// Итог обхода в одной точке сценария.
@@ -271,6 +325,16 @@ import WireproxySystem
         var flags: [String: Bool] = [:]
         /// Коллекции по путям: число элементов.
         var collections: [String: Int] = [:]
+
+        /// Без перечня сегментов хранилища логов: он отражает файлы на диске,
+        /// которые растут записями лога, предусмотренными спецификацией (FR-033),
+        /// в пределах FR-035; граница проверяется отдельно (`bounds`).
+        var excludingLogSegments: Report {
+            var report = self
+            // Хранилище бывает и за очередью записей приложения: `logStore.store.segments`.
+            report.collections = collections.filter { !($0.key.hasPrefix("logStore") || $0.key.contains(".logStore")) || !$0.key.hasSuffix(".segments") }
+            return report
+        }
     }
 
     static func typeName(_ value: Any) -> String { String(describing: type(of: value)) }
@@ -343,9 +407,13 @@ import WireproxySystem
                 if let buffer = child as? UnsafeMutableRawBufferPointer, buffer.count > outputBufferLimit {
                     report.issues.append("'\(type).\(name)' holds \(buffer.count) bytes, the bound is \(outputBufferLimit)")
                 }
-            case .operation, .processState, .token, .connectivity, .schedule, .proxyParameters:
+            case .operation, .processState, .token, .connectivity, .schedule, .proxyParameters, .logStorage, .logWindow:
                 if row == .operation, operationValues["\(type).\(name)"] == nil {
                     report.issues.append("operation value '\(type).\(name)' has no stated purpose and bound")
+                }
+                // «Буфер сборки строки»: не больше 65 536 байт (data-model.md).
+                if let assembler = unwrapped(child) as? LineAssembler, assembler.pending.count > LineAssembler.limit {
+                    report.issues.append("'\(type).\(name)' holds \(assembler.pending.count) bytes, the bound is \(LineAssembler.limit)")
                 }
                 report.present[childPath] = unwrapped(child) != nil
                 descend(child, path: childPath, depth: 0, into: &report)
@@ -690,7 +758,7 @@ import WireproxySystem
         // Процесса нет: состояния соединения нет, таймеров расписания нет.
         #expect(await showsConnectivity { $0.isEmpty })
         let afterCrash = await Self.inspect(scheduler, at: "crash")
-        #expect(afterCrash == idle)
+        #expect(afterCrash.excludingLogSegments == idle.excludingLogSegments)
 
         _ = await supervisor.start()
         #expect(await shows(.running))
@@ -703,8 +771,37 @@ import WireproxySystem
         await Self.inspect(supervisor, at: "Stop")
         // Циклы не добавляют значений: состав тот же, что сразу после сборки.
         #expect(stopped.present.keys.sorted() == assembled.present.keys.sorted())
-        #expect(stopped.collections == assembled.collections)
-        #expect(await Self.inspect(scheduler, at: "Stop") == idle)
+        #expect(stopped.excludingLogSegments.collections == assembled.excludingLogSegments.collections)
+        #expect(await Self.inspect(scheduler, at: "Stop").excludingLogSegments == idle.excludingLogSegments)
+
+        // Логи: записи приложения сохранены; окно логов открыто, дополнено и закрыто — здесь без показа на экране.
+        let logStore: SegmentedLogStore = try #require(Self.stored("logStore", of: composition))
+        let logFeed: LogFeed = try #require(Self.stored("logFeed", of: composition))
+        #expect(logStore.state == .available)
+        #expect(logStore.latestRecords(limit: 500).contains { $0.source == .manager })
+        let logWindow = LogWindowController(store: logStore, feed: logFeed)
+        logWindow.load(status: await supervisor.status)
+        let opened = Self.inspect(object: logWindow, at: "log window opened")
+        #expect(opened.present["model"] == true)
+        #expect((opened.collections["model.records"] ?? 0) > 0)
+        #expect(opened.flags["feed.isOpen"] == true)
+        // Новая запись приходит окну через главную очередь.
+        _ = await supervisor.start()
+        #expect(await shows(.running))
+        #expect(
+            await stand.eventually {
+                (logFeed.storedState.first { $0.name == "records" }?.value as? [StoredLogRecord])?.isEmpty == false
+            })
+        logWindow.deliverNewRecords()
+        Self.inspect(object: logWindow, at: "log window updated")
+        Self.inspect(object: delegate, at: "log window updated")
+        _ = await supervisor.stop()
+        #expect(await shows(.stopped))
+        logWindow.unload()
+        let closed = Self.inspect(object: logWindow, at: "log window closed")
+        #expect(closed.present["model"] == false)
+        #expect(closed.flags["feed.isOpen"] == false)
+        #expect(closed.collections["feed.records"] == 0)
 
         // Окно настроек: создаётся по команде Settings…; здесь — без показа на экране.
         let window = SettingsWindowController(store: stand.settings) {}
@@ -730,6 +827,8 @@ import WireproxySystem
         let objects: [Any] = [
             LaunchCancellation(), DeferredTermination { _ in }, SystemPreflightRunner(), monitor, reader, lock,
             ProbeAttempt(deadline: MonotonicInstant(nanoseconds: 0), now: { MonotonicInstant(nanoseconds: 0) }), CheckGate(clock: FakeClock()),
+            SegmentedLogStore(logs: temporary.url.appendingPathComponent("Logs")),
+            LogPipeline(store: FakeLogStore(), state: .available, clock: FakeClock()), LogFeed {}, QueuedLogStore(FakeLogStore()),
         ]
 
         #expect(Set(objects.map(Self.typeName)) == Set(Self.snapshots.keys))

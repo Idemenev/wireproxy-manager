@@ -19,10 +19,10 @@ import WireproxySystem
         let process: Process
         let marker: String
 
-        init(marker: String = UUID().uuidString) throws {
+        init(marker: String = UUID().uuidString, arguments: [String] = ["-c", "/dev/stdin"]) throws {
             self.marker = marker
             installation = try FakeWireproxyInstallation()
-            process = try installation.launch(environment: [OwnershipVerifier.markerVariable: marker])
+            process = try installation.launch(arguments: arguments, environment: [OwnershipVerifier.markerVariable: marker])
         }
 
         deinit {

@@ -32,6 +32,30 @@ struct Control: Decodable {
         var httpProxy: String?
         /// Прокси для проверки соединения (TR-008, SC-014).
         var proxies: [Proxy]?
+        /// Записи в stderr по порядку, в отдельном потоке после запуска прокси (TR-005, SC-024, R-25).
+        /// Итог вызовов записи — в `fake-wireproxy.writes.json`.
+        var writes: [Write]?
+    }
+
+    /// Одна запись в stderr. Заглушка пишет её одним вызовом записи либо
+    /// частями и не повторяет вызов, завершившийся ошибкой.
+    struct Write: Decodable {
+        /// Текст записи как есть: перевод строки — часть текста.
+        var text: String?
+        /// Вместо текста — столько байт `a` и перевод строки (длинные записи).
+        var bytes: Int?
+        /// Разделить запись на столько вызовов записи.
+        var parts: Int?
+        /// Номера частей с нуля, которые не пишутся: потеря части строки.
+        var skipParts: [Int]?
+        /// Повторить запись столько раз.
+        var count: Int?
+        /// Повторять, пока вызов записи не вернёт ошибку: очередь переполнена.
+        var untilFailure: Bool?
+        /// Темп повторов: записей в секунду.
+        var perSecond: Int?
+        /// Пауза после этой записи.
+        var pauseMilliseconds: Int?
     }
 
     struct Proxy: Decodable {
@@ -259,6 +283,88 @@ func record(_ entry: ConnectionEntry) {
 }
 
 let closuresURL = directory.appendingPathComponent("fake-wireproxy.closures.txt")
+let writesURL = directory.appendingPathComponent("fake-wireproxy.writes.json")
+
+/// Итог записей в stderr: сколько вызовов записи сделано, сколько завершилось
+/// ошибкой, код первой ошибки и самый долгий вызов — ждала ли запись.
+struct WritesReport: Encodable {
+    var calls = 0
+    var failures = 0
+    var firstFailureErrno: Int32?
+    var lastErrno: Int32?
+    var longestCallNanoseconds: UInt64 = 0
+    /// Монотонное время (`DispatchTime`, общее для процессов) начала первого и конца последнего вызова записи.
+    var firstCallStartedNanoseconds: UInt64?
+    var lastCallEndedNanoseconds: UInt64?
+    /// Сколько записей списка уже выполнено: отчёт обновляется после каждой.
+    var entries = 0
+    /// По каждой выполненной записи списка: сколько вызовов отклонено и код первой ошибки.
+    var entryFailures: [Int] = []
+    var entryErrnos: [Int32?] = []
+    var finished = false
+
+    func save() {
+        if let data = try? JSONEncoder().encode(self) { try? data.write(to: writesURL, options: .atomic) }
+    }
+}
+
+/// Пишет записи по порядку и сообщает итог тесту файлом.
+func performWrites(_ writes: [Control.Write]) {
+    var report = WritesReport()
+    func call(_ data: Data) -> Bool {
+        let started = DispatchTime.now().uptimeNanoseconds
+        let written = data.withUnsafeBytes { write(STDERR_FILENO, $0.baseAddress, $0.count) }
+        let code = errno
+        let ended = DispatchTime.now().uptimeNanoseconds
+        if report.firstCallStartedNanoseconds == nil { report.firstCallStartedNanoseconds = started }
+        report.lastCallEndedNanoseconds = ended
+        report.longestCallNanoseconds = max(report.longestCallNanoseconds, ended - started)
+        report.calls += 1
+        guard written < 0 else { return true }
+        report.failures += 1
+        report.lastErrno = code
+        if report.firstFailureErrno == nil { report.firstFailureErrno = code }
+        return false
+    }
+    for entry in writes {
+        let record = entry.text.map { Data($0.utf8) } ?? Data(repeating: 0x61, count: entry.bytes ?? 0) + Data([0x0A])
+        let parts = max(1, entry.parts ?? 1)
+        let size = (record.count + parts - 1) / parts
+        let skipped = Set(entry.skipParts ?? [])
+        let interval = entry.perSecond.map { 1_000_000_000 / UInt64(max(1, $0)) }
+        let start = DispatchTime.now().uptimeNanoseconds
+        let failuresBefore = report.failures
+        var firstErrno: Int32?
+        var index = 0
+        while entry.untilFailure == true || index < max(1, entry.count ?? 1) {
+            if let interval {
+                // Темп выдерживается по часам: запись не догоняет отставание пачкой.
+                let due = start + UInt64(index) * interval
+                let now = DispatchTime.now().uptimeNanoseconds
+                if due > now { usleep(UInt32((due - now) / 1000)) }
+            }
+            var failed = false
+            for part in 0..<parts where !skipped.contains(part) {
+                let chunk = record.subdata(in: min(record.count, part * size)..<min(record.count, (part + 1) * size))
+                if !chunk.isEmpty, !call(chunk) {
+                    if !failed, firstErrno == nil { firstErrno = report.lastErrno }
+                    failed = true
+                }
+            }
+            index += 1
+            if entry.untilFailure == true, failed { break }
+            // Предохранитель: очередь так и не переполнилась.
+            if entry.untilFailure == true, index >= 1_000_000 { break }
+        }
+        report.entries += 1
+        report.entryFailures.append(report.failures - failuresBefore)
+        report.entryErrnos.append(report.failures > failuresBefore ? firstErrno : nil)
+        report.save()
+        if let pause = entry.pauseMilliseconds { usleep(UInt32(max(0, pause)) * 1000) }
+    }
+    report.finished = true
+    report.save()
+}
 
 /// Клиент закрыл соединение с молчащим прокси: порт клиента — отдельной строкой.
 func recordClosure(_ clientPort: UInt16) {
@@ -601,6 +707,9 @@ if let address = run?.httpProxy {
 }
 for proxy in run?.proxies ?? [] {
     startProxy(proxy)
+}
+if let writes = run?.writes {
+    Thread.detachNewThread { performWrites(writes) }
 }
 
 if let delay = run?.exitAfterMilliseconds {

@@ -2,7 +2,7 @@ import AppKit
 
 /// Пункты меню значка (contracts/ui.md, «Меню»): состояние процесса, ошибка
 /// операции, строки прокси и команды Start, Stop, Restart, Check Now,
-/// Settings…, Quit.
+/// View Logs, Settings…, Quit.
 @MainActor
 struct MenuItems {
     let menu: NSMenu
@@ -16,6 +16,7 @@ struct MenuItems {
     let stop: NSMenuItem
     let restart: NSMenuItem
     let checkNow: NSMenuItem
+    let viewLogs: NSMenuItem
     let settings: NSMenuItem
     let quit: NSMenuItem
 }
@@ -24,8 +25,8 @@ struct MenuItems {
 enum MenuBuilder {
     /// Собирает меню; команды отправляются объекту `target`.
     static func build(
-        target: AnyObject, start: Selector, stop: Selector, restart: Selector, checkNow: Selector, settings: Selector,
-        quit: Selector
+        target: AnyObject, start: Selector, stop: Selector, restart: Selector, checkNow: Selector, viewLogs: Selector,
+        settings: Selector, quit: Selector
     ) -> MenuItems {
         let menu = NSMenu()
         // Доступность команд задаёт модель меню, а не автоматическая проверка AppKit.
@@ -45,12 +46,13 @@ enum MenuBuilder {
         let items = MenuItems(
             menu: menu, status: line(), notice: line(), hint: line(), proxiesStart: .separator(),
             start: command("Start", start), stop: command("Stop", stop), restart: command("Restart", restart),
-            checkNow: command("Check Now", checkNow), settings: command("Settings…", settings, key: ","),
+            checkNow: command("Check Now", checkNow), viewLogs: command("View Logs", viewLogs),
+            settings: command("Settings…", settings, key: ","),
             quit: command("Quit", quit, key: "q"))
         // Строки прокси вставляются после `proxiesStart` при каждом обновлении меню.
         for item in [
             items.status, items.notice, items.hint, items.proxiesStart, .separator(), items.start, items.stop, items.restart,
-            items.checkNow, .separator(), items.settings, .separator(), items.quit,
+            items.checkNow, .separator(), items.viewLogs, items.settings, .separator(), items.quit,
         ] {
             menu.addItem(item)
         }

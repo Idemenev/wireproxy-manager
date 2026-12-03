@@ -320,8 +320,10 @@ public actor Supervisor {
             update { $0.process = .stopped; $0.notice = notice }
         case .launchError(let message):
             _ = binding.end(marker: marker)
-            logStore.appendMessage(message, createdAt: clock.wallTime())
+            // Сначала состояние, затем запись: медленный диск не задерживает публикацию.
+            let at = clock.wallTime()
             update { $0.process = .failed(.launchError) }
+            logStore.appendMessage(message, createdAt: at)
         case .cancelled:
             _ = binding.end(marker: marker)
             update { $0.process = .stopped }
@@ -479,8 +481,10 @@ public actor Supervisor {
         case .signaled(let signal): (reason, cause) = (.signal(signal), .signal(signal))
         case .unknown: (reason, cause) = (.unknown, nil)
         }
-        logStore.appendMessage(.processCrashed(cause), createdAt: clock.wallTime())
+        // Сначала состояние, затем запись: медленный диск не задерживает публикацию.
+        let at = clock.wallTime()
         update { $0.process = .failed(reason); $0.managed = nil }
+        logStore.appendMessage(.processCrashed(cause), createdAt: at)
     }
 
     // MARK: - Служебное

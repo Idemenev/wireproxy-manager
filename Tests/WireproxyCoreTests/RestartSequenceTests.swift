@@ -73,6 +73,9 @@ import WireproxyCore
         #expect(h.sender.sent.isEmpty)
         #expect(h.journal.all == ["read files", "preflight"])
         #expect(h.launcher.runningPIDs == [h.pid(1)])
+        // Отказ при подготовке Restart записан сообщением приложения (ревью US3, замечание 3).
+        let message = result.refusalMessage(configPath: Harness.configPath, executablePath: Harness.binary)
+        #expect(h.logTexts.last == message.map(MessageCatalogue.text(for:)))
     }
 
     @Test func commandsAreUnavailableWhileTheRestartIsBeingPrepared() async {

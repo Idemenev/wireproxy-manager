@@ -133,7 +133,8 @@ final class SupervisorHarness: Sendable {
     let recoveryPauses = MarkerSource()
     let supervisor: Supervisor
 
-    init(config: String = SupervisorHarness.config, unverifiableLaunch: Bool = false) {
+    /// `queuedLog` — записи приложения через очередь, как в приложении (`QueuedLogStore`).
+    init(config: String = SupervisorHarness.config, unverifiableLaunch: Bool = false, queuedLog: Bool = false) {
         reader.setFile(config, at: SupervisorHarness.configPath)
         let journal = journal
         let reader = reader
@@ -142,7 +143,7 @@ final class SupervisorHarness: Sendable {
         let store = store
         let launcher = launcher
         let inspector = inspector
-        let log = log
+        let log: any LogStore = queuedLog ? QueuedLogStore(log) : log
         let clock = clock
         let statuses = statuses
         let markers = markers

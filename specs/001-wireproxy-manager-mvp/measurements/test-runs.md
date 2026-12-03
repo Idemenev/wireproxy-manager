@@ -634,3 +634,80 @@ Debug и Release — после целевого ревью исправлени
 `Scripts/make-app.sh` — `build/WireproxyManager.app`, подпись
 `flags=0x10002(adhoc,runtime)`; `wpm-measure` и `wpm-config-check` в
 Release — код 0, 0 предупреждений. Ручная приёмка не повторялась.
+
+История 3 (2026-12-03), перед первоначальным независимым ревью: полные
+прогоны Debug и Release — 808 тестов (наборы 210, 369, 14, 161, 54),
+806 выполнено, 2 пропущено (прежние: `staleTokenDoesNotReachAnotherProcessUnderTheSamePID`,
+`updatesArriveWhileTheStatusMenuIsOpen`), 0 упало, 0 предупреждений
+компилятора, код 0. Первый прогон Release выявил гонку в тесте T129:
+запрос через прокси заглушки сразу после `Running`, до того как её
+слушатель поднялся. Исправлен тест (ожидание до 5 секунд, как в остальных
+тестах заглушки); три повторных прогона `LogStorageAcceptanceTests` и
+`LogLossAcceptanceTests` в Release прошли, затем оба полных прогона
+повторены на окончательном коде. `OutputThroughputTests` (T130): получено
+200 000 из 200 000 записей, неудачных вызовов записи 0, самый долгий вызов
+записи 0,6 мс (порог «ожидания» в тесте — 100 мс). Короткий замер T131 —
+в interim.md.
+
+Исправления после первоначального ревью US3 (2026-12-03): профильные
+прогоны Debug — `WireproxyCoreTests` (374), `StorageProtectionTests`,
+`SegmentedLogStoreTests`, `OutputThroughputTests`, `ProcessInspectorTests`
+(32), `SourceRulesTests` (14), `ManagerRecordsArgumentsTests`,
+`SuspensionTests` (28), `LogLossAcceptanceTests`, `LogSecretsAcceptanceTests`,
+`LogStorageAcceptanceTests`, `LogWindowTests`, `LaunchSecretsAcceptanceTests`,
+`StateInventoryTests`, `ConnectivityAcceptanceTests` (29) — 0 упало,
+0 предупреждений. T130: 200 000 из 200 000, самый долгий вызов записи
+41 мкс. Полные прогоны Debug и Release по указанию владельца не выполнялись.
+
+Исправления после целевого ревью US3 №2 (2026-12-03): профильные прогоны
+Debug — `WireproxyCoreTests` (380), `StorageProtectionTests`,
+`SegmentedLogStoreTests`, `OutputThroughputTests`, `ProcessInspectorTests`
+(35), `SourceRulesTests` (14), `ManagerRecordsArgumentsTests`,
+`SuspensionTests` (29), `LogLossAcceptanceTests`, `LogSecretsAcceptanceTests`,
+`LogStorageAcceptanceTests`, `LogWindowTests`, `LaunchSecretsAcceptanceTests`,
+`StateInventoryTests`, `ConnectivityAcceptanceTests` (31) — 0 упало,
+0 предупреждений; `wpm-measure` в Release собирается без предупреждений.
+T130: 200 000 из 200 000, самый долгий вызов записи 67 мкс. Полные прогоны
+Debug и Release по указанию владельца не выполнялись.
+
+После третьего ревью US3, два дефекта (2026-12-04): профильные прогоны
+Debug — `AcceptanceTests` целиком (57), `ProcessLauncherTests`,
+`ProcessExitMonitorTests`, `OutputSocketPairTests`,
+`LaunchSequenceFactoryTests`, `SegmentedLogStoreTests`,
+`StorageProtectionTests`, `OutputThroughputTests` (46), `SourceRulesTests`
+(14), отдельно `StateInventoryTests` и `LogWindowTests` — 0 упало,
+0 предупреждений. В первом прогоне профиля один раз упал тест US1
+`LaunchSequenceFactoryTests.secondStartDoesNotRunAnotherCheckUntilTheFirstIsConfirmedGone`:
+журнал заглушки прочитан сразу после подтверждения запуска, раньше чем она
+записала строку `run`. Путь завершения процесса в этом месте не участвует;
+отдельно тест прошёл 5 из 5, повтор профиля — без падений. Не исправлялся:
+технический долг US1. Полные прогоны Debug и Release не выполнялись.
+
+Завершение US3 (2026-12-04), после изменения требований FR-033, FR-052,
+FR-055, SC-015 (утверждено владельцем 2026-12-04):
+
+- первый полный прогон: Release — 836 тестов (наборы 220, 380, 14, 165, 57),
+  834 выполнено, 2 пропущено, 0 упало; Debug — упали 2 теста за одно и то же
+  время, около 3,9 секунды: `ProcessLauncherTests.outputAndExitCodeArriveAndTheOutputEnds`
+  (конец вывода не пришёл за 3 секунды) и
+  `ProbeMatrixTests.cancelledCheckEndsAtOnce` (тест US2, отмена дольше
+  3 секунд). Предполагаемая причина обоих — пиковая нагрузка всего набора;
+  для первого дополнительно — пониженный приоритет дочитывания вывода, он
+  заменён обычным. Для второго это наблюдение, причина не доказана; тест не
+  менялся;
+- повторные полные прогоны Debug и Release на окончательном коде — 836
+  тестов, 834 выполнено, 2 пропущено (прежние:
+  `staleTokenDoesNotReachAnotherProcessUnderTheSamePID`,
+  `updatesArriveWhileTheStatusMenuIsOpen`), 0 упало, 0 предупреждений
+  компилятора, код 0;
+- наблюдение предыдущего профильного прогона: тест US1
+  `LaunchSequenceFactoryTests.secondStartDoesNotRunAnotherCheckUntilTheFirstIsConfirmedGone`
+  упал один раз. Предполагаемая причина — журнал заглушки читается сразу
+  после подтверждения запуска и может опередить её запись `run`; причина не
+  доказана, в полных прогонах тест проходил;
+- `Scripts/make-app.sh test` — `build/WireproxyManagerTest.app`, подпись
+  `flags=0x10002(adhoc,runtime)`, комплект `build/early-check/`;
+  `swift build -c release` для `WireproxyManagerApp`, `wpm-measure`,
+  `wpm-config-check` — код 0, 0 предупреждений. Бандл
+  `build/WireproxyManager.app` не пересобирался: из него запущен работающий
+  Manager пользователя; его пересборка — первый шаг ручной приёмки T133.

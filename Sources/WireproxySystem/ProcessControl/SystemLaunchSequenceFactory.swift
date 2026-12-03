@@ -65,7 +65,8 @@ public enum SystemSupervisor {
     }
 }
 
-/// Хранилище логов до истории 3: записи отбрасываются.
+/// Хранилище, которое отбрасывает записи: для тестов без логов. Приложение с
+/// историей 3 пользуется `SegmentedLogStore`.
 public struct DiscardingLogStore: LogStore {
     public init() {}
 

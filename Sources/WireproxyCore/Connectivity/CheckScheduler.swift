@@ -272,7 +272,11 @@ public actor CheckScheduler {
         let isReturning = marker == stoppedInstance
         stoppedInstance = nil
         // Вернувшийся экземпляр не запускался заново: проверка сразу, стартового окна нет.
-        if isReturning || managed.origin == .adopted {
+        // Пояснение о его учётных данных уже записано: повторно — нет.
+        if isReturning {
+            adopt(managed.proxies, explaining: false)
+            start(.adoption)
+        } else if managed.origin == .adopted {
             processAdopted(managed.proxies)
         } else {
             processStarted(managed.proxies, confirmedAt: change.runningSince ?? clock.now())
@@ -299,11 +303,20 @@ public actor CheckScheduler {
 
     private var hasCheckable: Bool { proxies.contains { $0.state.isCheckable } }
 
-    private func adopt(_ endpoints: [ProxyEndpoint]) {
+    /// `explaining` — записать пояснение о невосстановленных учётных данных:
+    /// не нужно, если в `Running` вернулся тот же экземпляр.
+    private func adopt(_ endpoints: [ProxyEndpoint], explaining: Bool = true) {
         reset()
         self.endpoints = endpoints
         proxies = endpoints.map { ProxyConnectivity(initial: $0) }
         onChange(connectivity)
+        // Пояснение о невосстановленных учётных данных — один раз на экземпляр (R-08, R-26).
+        guard explaining else { return }
+        let at = clock.wallTime()
+        for endpoint in endpoints where endpoint.credentials == .notRecovered {
+            let proxy = IPAddress(endpoint.host).map { ProxyReference(kind: endpoint.kind, endpoint: SocketEndpoint(address: $0, port: endpoint.port)) }
+            logStore.appendMessage(.proxyCredentialsNotRecovered(proxy), createdAt: at)
+        }
     }
 
     /// Новая метка поколения; выполняющаяся проверка отменена, таймеры сняты, окно закрыто.
@@ -459,6 +472,9 @@ public actor CheckScheduler {
         let at = clock.wallTime()
         var result = proxies
         var isSuccessful = true
+        // Записи о неудачах — после публикации и расписания: медленный диск их не задерживает.
+        var failures: [DiagnosticMessage] = []
+        defer { for message in failures { logStore.appendMessage(message, createdAt: at) } }
         for (index, answer) in answers.enumerated() {
             switch answer {
             case .success:
@@ -467,7 +483,7 @@ public actor CheckScheduler {
                 isSuccessful = false
                 result[index].state = .unavailable(reason: reason, at: at)
                 // Каждая неудачная проверка записывается в лог (FR-052).
-                logStore.appendMessage(failureMessage(endpoints[index], reason, code), createdAt: at)
+                failures.append(failureMessage(endpoints[index], reason, code))
             case nil:
                 break
             }

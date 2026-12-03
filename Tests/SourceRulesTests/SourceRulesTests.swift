@@ -281,6 +281,10 @@ enum SourceRules {
                 "ProcessExitMonitor": ["finished"],
                 "OutputReader": ["finished", "started"],
                 "FileInstanceLock": ["descriptor"],
+                "SegmentedLogStore": ["current", "isStopped", "segments"],
+                "LogPipeline": ["assembler"],
+                "QueuedLogStore": ["pending"],
+                "LogFeed": ["isOpen", "isScheduled", "isStale", "records", "through"],
                 "ProbeAttempt": ["continuation", "isDelivered", "isStarted", "outcome"],
                 "CheckGate": [
                     "isPreparingRestart", "isWakePending", "pending", "period", "permit", "running", "runningSince", "startNotAfter",

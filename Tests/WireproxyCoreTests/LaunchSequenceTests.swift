@@ -615,7 +615,9 @@ import WireproxyCore
         // Адреса не проверялись, запись не создана, процесс не запущен, записи об успехе нет.
         #expect(setup.journal.all == ["read files", "preflight"])
         #expect(Self.nothingStarted(setup))
-        #expect(setup.logTexts.isEmpty)
+        // Отказ записан структурированным сообщением приложения (ревью US3, замечание 3).
+        #expect(setup.logTexts == [text])
+        #expect(setup.log.allRecords.map(\.source) == [.manager])
     }
 
     @Test func acceptedPreflightHasNoRefusalMessage() {

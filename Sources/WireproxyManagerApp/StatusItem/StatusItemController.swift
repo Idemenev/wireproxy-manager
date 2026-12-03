@@ -10,6 +10,7 @@ final class StatusItemController: NSObject {
         var stop: () -> Void
         var restart: () -> Void
         var checkNow: () -> Void
+        var viewLogs: () -> Void
         var settings: () -> Void
         var quit: () -> Void
     }
@@ -26,7 +27,7 @@ final class StatusItemController: NSObject {
         super.init()
         let items = MenuBuilder.build(
             target: self, start: #selector(start), stop: #selector(stop), restart: #selector(restart),
-            checkNow: #selector(checkNow), settings: #selector(settings), quit: #selector(quit))
+            checkNow: #selector(checkNow), viewLogs: #selector(viewLogs), settings: #selector(settings), quit: #selector(quit))
         item.menu = items.menu
         self.items = items
     }
@@ -51,6 +52,7 @@ final class StatusItemController: NSObject {
         items.stop.isEnabled = model.commands.stop
         items.restart.isEnabled = model.commands.restart
         items.checkNow.isEnabled = model.commands.checkNow
+        items.viewLogs.isEnabled = model.commands.viewLogs
         items.settings.isEnabled = model.commands.settings
         items.quit.isEnabled = model.commands.quit
     }
@@ -78,6 +80,7 @@ final class StatusItemController: NSObject {
     @objc private func stop() { actions.stop() }
     @objc private func restart() { actions.restart() }
     @objc private func checkNow() { actions.checkNow() }
+    @objc private func viewLogs() { actions.viewLogs() }
     @objc private func settings() { actions.settings() }
     @objc private func quit() { actions.quit() }
 }

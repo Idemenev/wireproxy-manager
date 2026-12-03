@@ -103,25 +103,73 @@ import WireproxySystem
         #expect(current == SystemProcessInspector.canonicalPath(of: directory.url.path))
     }
 
-    @Test func outputAndExitCodeArriveAndOutputEndsBeforeTheTerminationReason() throws {
+    /// Конец вывода сообщается после завершения процесса, но причина его не ждёт
+    /// (после третьего ревью US3, замечание 2): прежний порядок «конец вывода
+    /// раньше причины» больше не требуется.
+    @Test func outputAndExitCodeArriveAndTheOutputEnds() throws {
         let fake = try FakeWireproxyInstallation()
         try fake.writeControl(#"{"run": {"stderrLines": ["listening", "token wpm-test-secret-77bb"], "exitAfterMilliseconds": 200, "exitCode": 3}}"#)
         let consumer = FakeOutputConsumer()
-        let endedAtTermination = Mutex<[Bool]>([])
         let terminations = Terminations()
 
         let launched = try FoundationProcessLauncher().launch(Self.request(fake), output: consumer) { termination in
-            endedAtTermination.withLock { $0.append(consumer.ended) }
             terminations.append(termination)
         }
         defer { FakeWireproxyInstallation.terminate(pid: launched.pid) }
 
         try #require(terminations.wait())
-        usleep(100_000)
+        let deadline = Date().addingTimeInterval(3)
+        while !consumer.ended, Date() < deadline { usleep(5_000) }
         #expect(terminations.all == [.exited(code: 3)])
-        #expect(endedAtTermination.withLock { $0 } == [true])
+        #expect(consumer.ended)
         // Вывод процесса передан без изменений, включая строку с искусственным секретом.
         #expect(consumer.datagrams.map { String(decoding: $0, as: UTF8.self) } == ["listening\n", "token wpm-test-secret-77bb\n"])
+    }
+
+    /// Потребитель вывода, обработка которого задержана: так выглядит медленная запись лога.
+    final class DelayedConsumer: OutputConsumer {
+        private let released = DispatchSemaphore(value: 0)
+        private let state = Mutex<(datagrams: [String], ended: Bool)>(([], false))
+
+        func consume(datagram: UnsafeRawBufferPointer) {
+            released.wait()
+            released.signal()
+            let text = String(decoding: datagram, as: UTF8.self)
+            state.withLock { $0.datagrams.append(text) }
+        }
+
+        func outputEnded() { state.withLock { $0.ended = true } }
+
+        func release() { released.signal() }
+        var datagrams: [String] { state.withLock { $0.datagrams } }
+        var ended: Bool { state.withLock { $0.ended } }
+    }
+
+    /// Регрессия после третьего ревью US3 (замечание 2): причина завершения
+    /// сообщалась только после того, как читатель вывода дочитал очередь, а он
+    /// стоял за задержанным потребителем. Теперь причина приходит сразу, а
+    /// читатель дочитывает очередь и заканчивает работу после этого.
+    @Test func terminationIsReportedWithoutWaitingForADelayedOutputConsumer() throws {
+        let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(#"{"run": {"stderrLines": ["listening", "panic: synthetic"], "exitAfterMilliseconds": 200, "exitCode": 3}}"#)
+        let consumer = DelayedConsumer()
+        let terminations = Terminations()
+        defer { consumer.release() }
+
+        let launched = try FoundationProcessLauncher().launch(Self.request(fake), output: consumer) { terminations.append($0) }
+        defer { FakeWireproxyInstallation.terminate(pid: launched.pid) }
+
+        // Потребитель всё ещё задержан, а причина уже сообщена.
+        #expect(terminations.wait(timeout: 3))
+        #expect(terminations.all == [.exited(code: 3)])
+        #expect(!consumer.ended)
+
+        // Задержка снята: весь вывод получен, конец вывода сообщён.
+        consumer.release()
+        let deadline = Date().addingTimeInterval(3)
+        while !consumer.ended, Date() < deadline { usleep(5_000) }
+        #expect(consumer.ended)
+        #expect(consumer.datagrams == ["listening\n", "panic: synthetic\n"])
     }
 
     @Test func terminationBySignalIsReportedWithItsNumber() throws {

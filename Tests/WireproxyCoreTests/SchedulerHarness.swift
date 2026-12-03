@@ -89,11 +89,13 @@ final class SchedulerHarness: Sendable {
     let start: MonotonicInstant
     let startWall: Date
 
-    init(checkURL: URL = SchedulerHarness.checkURL, logStore: (any LogStore)? = nil) {
+    /// `queuedLog` — записи приложения через очередь, как в приложении (`QueuedLogStore`).
+    init(checkURL: URL = SchedulerHarness.checkURL, logStore: (any LogStore)? = nil, queuedLog: Bool = false) {
         let publications = publications
         let points = points
         scheduler = CheckScheduler(
-            probe: probe, clock: clock, logStore: logStore ?? log, checkURL: checkURL, onChange: { publications.add($0) },
+            probe: probe, clock: clock, logStore: logStore ?? (queuedLog ? QueuedLogStore(log) : log), checkURL: checkURL,
+            onChange: { publications.add($0) },
             observing: { points.reached($0) })
         start = clock.now()
         startWall = clock.wallTime()

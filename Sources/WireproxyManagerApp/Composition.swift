@@ -13,6 +13,10 @@ package final class Composition {
     private var supervisor: Supervisor?
     private var settingsStore: (any SettingsStore)?
     private var settingsWindow: SettingsWindowController?
+    /// Хранилище логов: защита проверена при его создании, до первого обращения к логам (R-14).
+    private var logStore: SegmentedLogStore?
+    private var logFeed: LogFeed?
+    private var logWindow: LogWindowController?
     /// Планировщик проверок соединения (R-12).
     private var scheduler: CheckScheduler?
     private var wakeObserver: WakeObserver?
@@ -78,18 +82,26 @@ package final class Composition {
         alert.runModal()
     }
 
-    /// Собирает истории 1 и 2: настройки, супервизор, планировщик проверок
-    /// соединения, значок с меню, восстановление управления.
+    /// Собирает истории 1 — 3: настройки, хранилище логов, супервизор,
+    /// планировщик проверок соединения, значок с меню, окно логов,
+    /// восстановление управления.
     /// Каталог приложения и хранилище настроек передаются параметрами: тест
     /// обхода состояния (R-19) собирает ту же композицию во временном каталоге.
     package func assemble(directory: AppDirectory, store: any SettingsStore) {
         settingsStore = store
-        // До истории 3 хранилища логов нет: записи приложения, включая записи
-        // о неудачных проверках соединения (FR-052), отбрасываются.
-        let logStore = DiscardingLogStore()
+        // Хранилище логов создаётся первым: проверка защиты каталога `Logs/` и
+        // сегментов — до первого чтения и записи логов (R-14, FR-036). При отказе
+        // записи отбрасываются, а управление процессом и проверки работают как обычно.
+        let feed = LogFeed { [weak self] in MainActor.assumeIsolated { self?.logWindow?.deliverNewRecords() } }
+        logFeed = feed
+        let logStore = SegmentedLogStore(logs: directory.logsURL) { event in feed.received(event) }
+        self.logStore = logStore
+        // Записи приложения — через ограниченную очередь: запись в файл не задерживает
+        // команды супервизора и планировщика и доставку события завершения процесса.
+        let messages = QueuedLogStore(logStore)
         // Проверка соединения — только через прокси работающего процесса, с системной проверкой сертификата.
         let scheduler = CheckScheduler(
-            probe: SystemConnectivityProbe.make(), clock: SystemClock(), logStore: logStore, checkURL: Settings.load(from: store).checkURL,
+            probe: SystemConnectivityProbe.make(), clock: SystemClock(), logStore: messages, checkURL: Settings.load(from: store).checkURL,
             onChange: { [weak self] connectivity in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated { self?.connectivityChanged(connectivity) }
@@ -97,7 +109,9 @@ package final class Composition {
             })
         self.scheduler = scheduler
         let supervisor = SystemSupervisor.make(
-            directory: directory, settings: store, logStore: logStore,
+            directory: directory, settings: store, logStore: messages,
+            // Вывод каждого запущенного процесса — через свой сборщик строк в хранилище.
+            makeOutput: { LogPipeline(store: logStore, state: logStore.state, clock: SystemClock()) },
             onChange: { [weak self] status in
                 // Планировщик узнаёт о состоянии сразу, из исполнителя супервизора; применяет — в своём.
                 let period = scheduler.supervisorStatusPublished(status)
@@ -111,7 +125,8 @@ package final class Composition {
             actions: .init(
                 start: { Task { _ = await supervisor.start() } }, stop: { Task { _ = await supervisor.stop() } },
                 restart: { Task { _ = await supervisor.restart() } }, checkNow: { Task { _ = await scheduler.checkNow() } },
-                settings: { [weak self] in self?.showSettings() }, quit: { [weak self] in self?.quit() }))
+                viewLogs: { [weak self] in self?.showLogs() }, settings: { [weak self] in self?.showSettings() },
+                quit: { [weak self] in self?.quit() }))
         // Выход из сна: прежний результат устарел, проверка — через 5 секунд (FR-029).
         wakeObserver = WakeObserver { Task { await scheduler.systemDidWake() } }
         refreshMenu()
@@ -139,6 +154,7 @@ package final class Composition {
         // Состояния соединения прежнего периода работы больше не хранятся и не показываются.
         connectivity.statusChanged(in: period)
         refreshMenu()
+        logWindow?.update(status)
     }
 
     private func connectivityChanged(_ snapshot: ConnectivitySnapshot) {
@@ -159,6 +175,13 @@ package final class Composition {
                 + " | \(connection) | icon: \(model.icon.accessibilityDescription)")
         fflush(stdout)
         #endif
+    }
+
+    /// View Logs: доступна в любом состоянии (FR-034).
+    private func showLogs() {
+        guard let logStore, let logFeed else { return }
+        if logWindow == nil { logWindow = LogWindowController(store: logStore, feed: logFeed) }
+        logWindow?.show(status: status)
     }
 
     private func showSettings() {

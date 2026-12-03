@@ -64,7 +64,7 @@ public struct SystemConfigFileReader: ConfigFileReader {
 
     /// Есть ли у файла расширенный список доступа. Если это выяснить не
     /// удалось, безопасность подтвердить нельзя: ответ — «есть».
-    private static func hasACL(_ descriptor: Int32) -> Bool {
+    static func hasACL(_ descriptor: Int32) -> Bool {
         guard let list = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED) else { return errno != ENOENT }
         defer { acl_free(UnsafeMutableRawPointer(list)) }
         var entry: acl_entry_t?

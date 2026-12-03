@@ -33,9 +33,13 @@ public final class FoundationProcessLauncher: ProcessLauncher {
         process.standardOutput = processEnd
         process.standardError = processEnd
         process.terminationHandler = { finished in
-            // Сначала очередь вывода вычитывается до конца, затем сообщается причина.
-            reader.finish()
+            // Причина сообщается сразу. Читатель дочитывает очередь вывода, закрывает
+            // сокет и сообщает конец вывода отдельно: он может стоять за медленной
+            // записью лога, и ждать его супервизор не должен. Обработчик завершения
+            // тоже его не ждёт.
             onTermination(Self.termination(of: finished))
+            // Приоритет обычный: дочитывание не должно откладываться под нагрузкой.
+            DispatchQueue.global().async { reader.finish() }
             Unmanaged.passUnretained(finished).release()
         }
 

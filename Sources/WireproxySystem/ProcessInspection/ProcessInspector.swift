@@ -165,8 +165,20 @@ public struct SystemProcessInspector: ProcessInspector {
         return buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
     }
 
+    /// Аргументы, с которыми процесс создан, через `KERN_PROCARGS2`; первый —
+    /// имя программы. `nil` — система их не дала.
+    public static func launchArguments(ofPID pid: Int32) -> [String]? {
+        processArguments(pid)?.arguments ?? nil
+    }
+
     /// Окружение, с которым процесс создан, через `KERN_PROCARGS2`.
     private static func environment(_ pid: Int32) -> [String: String]? {
+        processArguments(pid)?.environment
+    }
+
+    /// Аргументы и окружение процесса из `KERN_PROCARGS2`; аргументы — `nil`,
+    /// если их меньше, чем объявлено. Окружение разбирается как прежде.
+    private static func processArguments(_ pid: Int32) -> (arguments: [String]?, environment: [String: String])? {
         var name: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
         guard sysctl(&name, 3, nil, &size, nil, 0) == 0, size > 4 else { return nil }
@@ -184,7 +196,14 @@ public struct SystemProcessInspector: ProcessInspector {
         }
         _ = nextString()
         while index < size, buffer[index] == 0 { index += 1 }
-        for _ in 0..<max(0, argumentCount) where index < size { _ = nextString() }
+        var arguments: [String]? = []
+        for _ in 0..<max(0, argumentCount) {
+            guard index < size else {
+                arguments = nil
+                break
+            }
+            arguments?.append(nextString())
+        }
         var result: [String: String] = [:]
         while index < size {
             let entry = nextString()
@@ -192,6 +211,6 @@ public struct SystemProcessInspector: ProcessInspector {
             guard let separator = entry.firstIndex(of: "=") else { continue }
             result[String(entry[..<separator])] = String(entry[entry.index(after: separator)...])
         }
-        return result
+        return (arguments, result)
     }
 }

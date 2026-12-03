@@ -12,6 +12,11 @@
 // Читает описание значка приложения в строке меню для средств доступности и
 // ждёт заданного состояния (R-12); см. IconWatch.swift.
 //
+//   wpm-measure records [--app-directory <каталог>]
+//
+// Сверяет записи приложения в логах с каталогом сообщений и аргументы
+// управляемого процесса, не печатая их содержимое; см. ManagerRecords.swift.
+//
 //   wpm-measure suspend …
 //
 // Приостанавливает управляемый wireproxy на время замера только по
@@ -33,6 +38,10 @@ let usage = "usage: wpm-measure sample --pid <PID> --duration <seconds> [--build
 let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments.first == "icon" {
     guard let code = IconWatch.run(arguments) else { fail(usage, code: 64) }
+    exit(code)
+}
+if arguments.first == "records" {
+    guard let code = ManagerRecords.run(arguments) else { fail(usage, code: 64) }
     exit(code)
 }
 if arguments.first == "suspend" {

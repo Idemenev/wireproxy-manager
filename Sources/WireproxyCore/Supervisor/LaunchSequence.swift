@@ -95,6 +95,8 @@ public struct LaunchSequence: Sendable {
         let result = preflight.run(request, isCancelled: isCancelled)
         if isCancelled() { return .failure(.cancelled) }
         if let message = result.refusalMessage(configPath: configPath, executablePath: executable) {
+            // Отказ записывается сообщением каталога; вывод процесса проверки не сохраняется (R-03, R-26).
+            logStore.appendMessage(message, createdAt: clock.wallTime())
             return .failure(.refused(.configurationRefused(message)))
         }
         logStore.appendMessage(.configurationValidated, createdAt: clock.wallTime())

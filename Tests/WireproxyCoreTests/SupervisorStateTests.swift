@@ -80,6 +80,21 @@ import WireproxyCore
         #expect(await h.status.process == .running)
     }
 
+    /// Регрессия ревью US3 (замечание 8): запись о сбое шла до публикации
+    /// состояния, и медленный диск задерживал показ `Failed`.
+    @Test func theFailureIsPublishedBeforeItsRecordIsWritten() async {
+        let h = Harness()
+        _ = await h.supervisor.start()
+        h.log.holdMessages()
+        defer { h.log.releaseMessages() }
+
+        h.launcher.terminate(pid: h.pid(1), with: .exited(code: 3))
+
+        #expect(await h.eventually(.seconds(1)) { h.statuses.all.last?.process == .failed(.exitCode(3)) })
+        h.log.releaseMessages()
+        #expect(await h.eventually { h.logTexts.last == "Process exited with code 3." })
+    }
+
     @Test(arguments: [
         (ProcessTermination.exited(code: 3), ProcessState.failed(.exitCode(3)), "Failed (exit code: 3)", "Process exited with code 3."),
         (.exited(code: 0), .failed(.exitCode(0)), "Failed (exit code: 0)", "Process exited with code 0."),

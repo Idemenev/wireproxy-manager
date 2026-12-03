@@ -73,7 +73,8 @@ import WireproxySystem
         let text = try #require(await stand.noticeText())
         #expect(text == "Configuration rejected by wireproxy. File: \(stand.configURL.path). Exit code: 1.")
         #expect(Self.secrets.allSatisfy { !text.contains($0) })
-        #expect(stand.logTexts.isEmpty)
+        // В лог — то же сообщение каталога; вывод процесса проверки не сохранён (ревью US3, замечание 3).
+        #expect(stand.logTexts == [text])
         #expect(!FileManager.default.fileExists(atPath: stand.recordURL.path))
         #expect(try stand.fake.journal().map(\.mode) == ["check"])
     }

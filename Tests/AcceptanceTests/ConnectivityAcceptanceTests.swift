@@ -451,9 +451,12 @@ import WireproxySystem
         #expect(await stand.eventually { await stand.scheduler.run == nil })
         #expect(await stand.states.last == .checkUnavailable)
 
-        // К SOCKS5-прокси после взятия под управление запросов не было; записи о его неудаче нет.
+        // К SOCKS5-прокси после взятия под управление запросов не было; записи о его неудаче нет,
+        // а пояснение о невосстановленных учётных данных записано один раз (история 3).
         #expect(Array(try stand.proxyConnections().dropFirst(known)).allSatisfy { $0.proxy == "http" })
-        #expect(stand.base.logTexts.allSatisfy { !$0.contains("SOCKS5 proxy") })
+        let socks = stand.base.logTexts.filter { $0.contains("SOCKS5 proxy") }
+        #expect(socks.count == 1)
+        #expect(socks.allSatisfy { $0.hasSuffix(": Proxy credentials could not be recovered. Restart wireproxy to resume connection checks.") })
 
         // Restart по команде пользователя: проверки прокси возобновляются.
         #expect(await relaunched.restart() == .accepted)

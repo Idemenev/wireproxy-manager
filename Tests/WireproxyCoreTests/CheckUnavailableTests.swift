@@ -48,10 +48,14 @@ import WireproxyCore
         h.complete(Harness.httpPort, .success)
         #expect(await h.reaches([.available(at: h.wall(65)), .checkUnavailable]))
 
-        // Проба к нему не вызывалась ни разу; записи о его неудачной проверке нет.
+        // Проба к нему не вызывалась ни разу; записи о его неудачной проверке нет;
+        // пояснение о невосстановленных учётных данных записано один раз (история 3).
         #expect(h.probe.requests.allSatisfy { $0.proxyPort == Harness.httpPort })
         #expect(h.probe.requests.count == 5)
-        #expect(h.logTexts == ["HTTP proxy 127.0.0.1:18088: Connection failed. Check target: www.gstatic.com:443. Error: POSIX 61."])
+        #expect(h.logTexts == [
+            "SOCKS5 proxy 127.0.0.1:11080: Proxy credentials could not be recovered. Restart wireproxy to resume connection checks.",
+            "HTTP proxy 127.0.0.1:18088: Connection failed. Check target: www.gstatic.com:443. Error: POSIX 61.",
+        ])
     }
 
     @Test func deadlineDoesNotApplyToTheUnrecoveredProxy() async {
@@ -60,9 +64,9 @@ import WireproxyCore
 
         h.advance(.seconds(5))
 
-        // Срок истёк только для проверяемого прокси.
+        // Срок истёк только для проверяемого прокси: одна запись о неудаче и пояснение.
         #expect(await h.reaches([.unavailable(reason: .timedOut, at: h.wall(5)), .checkUnavailable]))
-        #expect(h.logTexts.count == 1)
+        #expect(h.logTexts.count == 2)
     }
 
     @Test func whenNoProxyCanBeCheckedNothingRunsAtAll() async throws {
@@ -91,7 +95,9 @@ import WireproxyCore
         #expect(h.probe.requests.isEmpty)
         // Метка поколения при выходе из сна и смене адреса заменяется, и только.
         #expect(await h.scheduler.schedule.generation != before)
-        #expect(h.logTexts.isEmpty)
+        // Записей о неудачной проверке нет; пояснения — по одному на прокси (история 3).
+        #expect(h.logTexts.count == 2)
+        #expect(h.logTexts.allSatisfy { $0.hasSuffix("Proxy credentials could not be recovered. Restart wireproxy to resume connection checks.") })
     }
 
     @Test func restartResumesTheChecksOfTheProxy() async {
