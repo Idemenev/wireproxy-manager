@@ -9,6 +9,7 @@ final class StatusItemController: NSObject {
         var start: () -> Void
         var stop: () -> Void
         var restart: () -> Void
+        var checkNow: () -> Void
         var settings: () -> Void
         var quit: () -> Void
     }
@@ -16,6 +17,8 @@ final class StatusItemController: NSObject {
     private let item: NSStatusItem
     private let actions: Actions
     private var items: MenuItems?
+    /// Строки прокси в меню: строка и, если есть, пояснение под ней — на каждый прокси.
+    private var proxyItems: [NSMenuItem] = []
 
     init(actions: Actions) {
         self.actions = actions
@@ -23,7 +26,7 @@ final class StatusItemController: NSObject {
         super.init()
         let items = MenuBuilder.build(
             target: self, start: #selector(start), stop: #selector(stop), restart: #selector(restart),
-            settings: #selector(settings), quit: #selector(quit))
+            checkNow: #selector(checkNow), settings: #selector(settings), quit: #selector(quit))
         item.menu = items.menu
         self.items = items
     }
@@ -43,16 +46,38 @@ final class StatusItemController: NSObject {
         items.notice.isHidden = model.noticeLine == nil
         items.hint.title = model.hintLine ?? ""
         items.hint.isHidden = model.hintLine == nil
+        showProxyLines(model.proxyLines, in: items)
         items.start.isEnabled = model.commands.start
         items.stop.isEnabled = model.commands.stop
         items.restart.isEnabled = model.commands.restart
+        items.checkNow.isEnabled = model.commands.checkNow
         items.settings.isEnabled = model.commands.settings
         items.quit.isEnabled = model.commands.quit
+    }
+
+    /// Заменяет строки прокси: прежние убираются, новые встают после разделителя.
+    private func showProxyLines(_ lines: [MenuModel.ProxyLine], in items: MenuItems) {
+        let previous = proxyItems
+        proxyItems = lines.flatMap { line -> [NSMenuItem] in
+            // Строки состояния — неактивные пункты; пояснение — с отступом под своей строкой.
+            let title = NSMenuItem(title: line.text, action: nil, keyEquivalent: "")
+            title.isEnabled = false
+            guard let detail = line.detail else { return [title] }
+            let note = NSMenuItem(title: detail, action: nil, keyEquivalent: "")
+            note.isEnabled = false
+            note.indentationLevel = 1
+            return [title, note]
+        }
+        var all = items.menu.items.filter { item in !previous.contains { $0 === item } }
+        let start = (all.firstIndex { $0 === items.proxiesStart } ?? all.count - 1) + 1
+        all.insert(contentsOf: proxyItems, at: start)
+        items.menu.items = all
     }
 
     @objc private func start() { actions.start() }
     @objc private func stop() { actions.stop() }
     @objc private func restart() { actions.restart() }
+    @objc private func checkNow() { actions.checkNow() }
     @objc private func settings() { actions.settings() }
     @objc private func quit() { actions.quit() }
 }

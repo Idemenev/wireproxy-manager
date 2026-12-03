@@ -80,14 +80,21 @@ import WireproxySystem
     }
 
     @Test func freeAddressesAreNotReported() throws {
-        let addresses = [
-            ListenAddress(host: "127.0.0.1", port: try Self.freePort(.tcp), transport: .tcp),
-            ListenAddress(host: "127.0.0.1", port: try Self.freePort(.udp), transport: .udp),
-            ListenAddress(host: "::1", port: try Self.freePort(.tcp, host: "::1"), transport: .tcp),
-            ListenAddress(host: "::1", port: try Self.freePort(.udp, host: "::1"), transport: .udp),
-        ]
+        // Только что освобождённый порт может тут же занять другой тест этого же
+        // прогона: тогда проверка повторяется с новыми портами.
+        var reported: [[ListenAddress]] = []
+        for _ in 0..<5 {
+            let addresses = [
+                ListenAddress(host: "127.0.0.1", port: try Self.freePort(.tcp), transport: .tcp),
+                ListenAddress(host: "127.0.0.1", port: try Self.freePort(.udp), transport: .udp),
+                ListenAddress(host: "::1", port: try Self.freePort(.tcp, host: "::1"), transport: .tcp),
+                ListenAddress(host: "::1", port: try Self.freePort(.udp, host: "::1"), transport: .udp),
+            ]
+            reported.append(ListenAddressProbe().occupied(among: addresses))
+            if reported.last == [] { break }
+        }
 
-        #expect(ListenAddressProbe().occupied(among: addresses) == [])
+        #expect(reported.last == [], "\(reported)")
         #expect(ListenAddressProbe().occupied(among: []) == [])
     }
 

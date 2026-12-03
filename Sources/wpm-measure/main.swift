@@ -6,6 +6,16 @@
 // печатает в stdout ежесекундные значения и итог: среднюю загрузку CPU,
 // максимум памяти по замерам и по счётчику ядра, всплески активности.
 // На диск утилита не пишет: результат сохраняет вызывающий скрипт.
+//
+//   wpm-measure icon --pid <PID> [--wait <описание> [--timeout <секунды>]]
+//
+// Читает описание значка приложения в строке меню для средств доступности и
+// ждёт заданного состояния (R-12); см. IconWatch.swift.
+//
+//   wpm-measure suspend …
+//
+// Приостанавливает управляемый wireproxy на время замера только по
+// подтверждённой записи экземпляра и audit token; см. Suspension.swift.
 
 import Foundation
 
@@ -19,8 +29,38 @@ func value(of option: String, in arguments: [String]) -> String? {
     return arguments[index + 1]
 }
 
-let usage = "usage: wpm-measure sample --pid <PID> --duration <seconds> [--build-id <id>]"
+let usage = "usage: wpm-measure sample --pid <PID> --duration <seconds> [--build-id <id>]\n       \(IconWatch.usage)\n       \(Suspension.usage)\n       \(Observation.usage)\n       \(ResultWatch.usage)"
 let arguments = Array(CommandLine.arguments.dropFirst())
+if arguments.first == "icon" {
+    guard let code = IconWatch.run(arguments) else { fail(usage, code: 64) }
+    exit(code)
+}
+if arguments.first == "suspend" {
+    guard let code = Suspension.run(arguments) else { fail(usage, code: 64) }
+    exit(code)
+}
+// Сторож приостановки; обычно его запускает подкоманда `suspend`.
+if arguments.first == "keeper" {
+    guard let code = Keeper.run(arguments) else { fail(usage, code: 64) }
+    exit(code)
+}
+switch arguments.first {
+case "identity":
+    guard let code = Observation.identity(arguments) else { fail(usage, code: 64) }
+    exit(code)
+case "clock":
+    exit(Observation.clock())
+case "stamp":
+    exit(Observation.stamp())
+case "network-verdict":
+    guard let code = Observation.networkVerdict(arguments) else { fail(usage, code: 64) }
+    exit(code)
+case "observe":
+    guard let code = ResultWatch.run(arguments) else { fail(usage, code: 64) }
+    exit(code)
+default:
+    break
+}
 guard arguments.first == "sample" else { fail(usage, code: 64) }
 guard
     let pid = value(of: "--pid", in: arguments).flatMap({ Int32($0) }), pid > 0,

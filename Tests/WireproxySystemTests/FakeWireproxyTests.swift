@@ -287,4 +287,144 @@ import TestSupport
 
         #expect(origin.requestLines == ["GET /generate_204?probe=1 HTTP/1.1", "GET /through-tunnel HTTP/1.1"])
     }
+    // MARK: - Прокси заглушки для проверки соединения (T090)
+
+    /// Свободный loopback-порт: слушатель закрыт сразу после выбора порта.
+    static func freePort() throws -> UInt16 {
+        try #require(LoopbackPort.free())
+    }
+
+    /// Соединение с loopback-портом; `nil`, если порт не слушается в течение `wait`.
+    static func connectLoopback(port: UInt16, wait: TimeInterval = 5) -> Int32? {
+        var address = sockaddr_in()
+        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_port = port.bigEndian
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let deadline = Date().addingTimeInterval(wait)
+        repeat {
+            let candidate = socket(AF_INET, SOCK_STREAM, 0)
+            let connected = withUnsafePointer(to: &address) { pointer in
+                pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    connect(candidate, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) == 0
+                }
+            }
+            if connected {
+                var timeout = timeval(tv_sec: 2, tv_usec: 0)
+                setsockopt(candidate, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+                var enabled: Int32 = 1
+                setsockopt(candidate, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
+                return candidate
+            }
+            close(candidate)
+            usleep(10000)
+        } while Date() < deadline
+        return nil
+    }
+
+    /// Отправляет байты и читает один ответ.
+    static func send(_ bytes: [UInt8], to descriptor: Int32) -> [UInt8] {
+        _ = bytes.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let count = read(descriptor, &buffer, buffer.count)
+        return count > 0 ? Array(buffer[0..<count]) : []
+    }
+
+    static func socksRequest(name: String, port: UInt16) -> [UInt8] {
+        [5, 1, 0, 3, UInt8(name.utf8.count)] + Array(name.utf8) + [UInt8(port >> 8), UInt8(port & 0xFF)]
+    }
+
+    @Test func socks5ProxyPassesTheRequestAndRecordsItsConnections() throws {
+        let origin = try OriginServer()
+        let port = try Self.freePort()
+        let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(#"{"run": {"proxies": [{"kind": "socks5", "address": "127.0.0.1:\#(port)"}]}}"#)
+        let started = try Self.start(fake, arguments: ["-c", "/dev/stdin"])
+        defer { Self.stop(started.process) }
+
+        let client = try #require(Self.connectLoopback(port: port))
+        defer { close(client) }
+        #expect(Self.send([5, 1, 0], to: client) == [5, 0])
+        #expect(Self.send(Self.socksRequest(name: "localhost", port: origin.port), to: client).prefix(2) == [5, 0])
+        let response = Self.send(Array("GET /through-socks HTTP/1.1\r\nHost: localhost\r\n\r\n".utf8), to: client)
+        #expect(String(decoding: response, as: UTF8.self).hasPrefix("HTTP/1.1 204"))
+        #expect(origin.requestLines == ["GET /through-socks HTTP/1.1"])
+
+        // Журнал: цель названа именем, исходящее соединение записано.
+        let entry = try #require(try fake.waitForConnections(count: 1).first)
+        #expect(entry.proxy == "socks5")
+        #expect(entry.target == "localhost" && entry.targetKind == "name" && entry.targetPort == origin.port)
+        #expect(entry.outgoingPort != nil && entry.outcome == "connected")
+        #expect(entry.username == nil && entry.password == nil)
+    }
+
+    @Test func proxiesRequireTheNameAndThePasswordAndRecordWhatWasPresented() throws {
+        let origin = try OriginServer()
+        let http = try Self.freePort()
+        let socks = try Self.freePort()
+        let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(
+            #"""
+            {"run": {"proxies": [
+              {"kind": "http", "address": "127.0.0.1:\#(http)", "username": "wpm-test-user", "password": "wpm-test-http"},
+              {"kind": "socks5", "address": "127.0.0.1:\#(socks)", "username": "wpm-test-user", "password": "wpm-test-socks"}
+            ]}}
+            """#)
+        let started = try Self.start(fake, arguments: ["-c", "/dev/stdin"])
+        defer { Self.stop(started.process) }
+        func basic(_ password: String) -> String { Data("wpm-test-user:\(password)".utf8).base64EncodedString() }
+        let connect = "CONNECT localhost:\(origin.port) HTTP/1.1\r\nHost: localhost:\(origin.port)\r\n"
+
+        // HTTP: без учётных данных и с неверными — 407, с верными — туннель.
+        #expect(Self.exchange(port: http, steps: [connect + "\r\n"]).hasPrefix("HTTP/1.1 407"))
+        #expect(Self.exchange(port: http, steps: [connect + "Proxy-Authorization: Basic \(basic("wrong"))\r\n\r\n"]).hasPrefix("HTTP/1.1 407"))
+        let accepted = Self.exchange(
+            port: http,
+            steps: [connect + "Proxy-Authorization: Basic \(basic("wpm-test-http"))\r\n\r\n", "GET /authorized HTTP/1.1\r\nHost: localhost\r\n\r\n"])
+        #expect(accepted.hasPrefix("HTTP/1.1 200") && accepted.contains("HTTP/1.1 204"))
+
+        // SOCKS5: способ «имя и пароль»; неверный пароль отклонён.
+        func authenticate(_ password: String) -> [UInt8] {
+            [1, 13] + Array("wpm-test-user".utf8) + [UInt8(password.utf8.count)] + Array(password.utf8)
+        }
+        let refused = try #require(Self.connectLoopback(port: socks))
+        defer { close(refused) }
+        #expect(Self.send([5, 2, 0, 2], to: refused) == [5, 2])
+        #expect(Self.send(authenticate("wrong"), to: refused) == [1, 1])
+        #expect(try fake.waitForConnections(count: 4).count == 4)
+        let admitted = try #require(Self.connectLoopback(port: socks))
+        defer { close(admitted) }
+        #expect(Self.send([5, 2, 0, 2], to: admitted) == [5, 2])
+        #expect(Self.send(authenticate("wpm-test-socks"), to: admitted) == [1, 0])
+        #expect(Self.send(Self.socksRequest(name: "localhost", port: origin.port), to: admitted).prefix(2) == [5, 0])
+
+        let entries = try fake.waitForConnections(count: 5)
+        #expect(entries.map(\.outcome) == ["refused", "refused", "connected", "refused", "connected"])
+        #expect(entries.map(\.password) == [nil, "wrong", "wpm-test-http", "wrong", "wpm-test-socks"])
+        // К цели заглушка обращалась только после принятых учётных данных.
+        #expect(entries.filter { $0.outgoingPort != nil }.count == 2)
+    }
+
+    @Test func silentProxyAcceptsAndSaysNothingAndClosedProxyDoesNotListen() throws {
+        let silent = try Self.freePort()
+        let closed = try Self.freePort()
+        let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(
+            #"""
+            {"run": {"proxies": [
+              {"kind": "http", "address": "127.0.0.1:\#(silent)", "silent": true},
+              {"kind": "socks5", "address": "127.0.0.1:\#(closed)", "closed": true}
+            ]}}
+            """#)
+        let started = try Self.start(fake, arguments: ["-c", "/dev/stdin"])
+        defer { Self.stop(started.process) }
+
+        let client = try #require(Self.connectLoopback(port: silent))
+        defer { close(client) }
+        var timeout = timeval(tv_sec: 0, tv_usec: 300_000)
+        setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        #expect(Self.send(Array("CONNECT localhost:443 HTTP/1.1\r\n\r\n".utf8), to: client).isEmpty)
+        #expect(try fake.waitForConnections(count: 1).map(\.outcome) == ["silent"])
+        #expect(Self.connectLoopback(port: closed, wait: 0.3) == nil)
+    }
 }

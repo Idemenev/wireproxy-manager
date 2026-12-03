@@ -26,8 +26,8 @@ import WireproxySystem
         #expect(await stand.supervisor.start() == .accepted)
         #expect(await stand.status.process == .running)
 
-        let journal = try stand.fake.journal()
-        #expect(journal.map(\.arguments) == [["-n", "-c", "/dev/stdin"], ["-c", "/dev/stdin"]])
+        let journal = try stand.fake.waitForJournal(count: 2)
+        try #require(journal.map(\.arguments) == [["-n", "-c", "/dev/stdin"], ["-c", "/dev/stdin"]])
         for entry in journal {
             #expect(entry.arguments.allSatisfy { argument in Self.secrets.allSatisfy { !argument.contains($0) } })
         }

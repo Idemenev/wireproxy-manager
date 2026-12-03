@@ -15,6 +15,8 @@ public final class FakeClock: AppClock {
         var wall: Date
         var timers: [Scheduled] = []
         var nextID: UInt64 = 0
+        var fired = 0
+        var afterNextRead: (@Sendable () -> Void)?
     }
 
     private final class Handle: ClockTimer {
@@ -41,7 +43,19 @@ public final class FakeClock: AppClock {
     }
 
     public func now() -> MonotonicInstant {
-        state.withLock { $0.now }
+        let (value, action) = state.withLock { state -> (MonotonicInstant, (@Sendable () -> Void)?) in
+            defer { state.afterNextRead = nil }
+            return (state.now, state.afterNextRead)
+        }
+        action?()
+        return value
+    }
+
+    /// Действие после следующего чтения времени: прочитавший получает прежнее
+    /// время, а действие — например, сдвиг часов — выполняется сразу за чтением.
+    /// Так тест ставит переход через границу между двумя чтениями одного обработчика.
+    public func afterNextRead(_ action: @escaping @Sendable () -> Void) {
+        state.withLock { $0.afterNextRead = action }
     }
 
     public func wallTime() -> Date {
@@ -62,6 +76,11 @@ public final class FakeClock: AppClock {
     /// Число запланированных и ещё не сработавших таймеров.
     public var pendingTimerCount: Int {
         state.withLock { $0.timers.count }
+    }
+
+    /// Сколько обработчиков таймеров вызвано: по нему тест узнаёт, сколько событий подано получателю.
+    public var firedCount: Int {
+        state.withLock { $0.fired }
     }
 
     /// Сроки запланированных таймеров по возрастанию.
@@ -85,6 +104,7 @@ public final class FakeClock: AppClock {
                     return nil
                 }
                 state.timers.removeAll { $0.id == due.id }
+                state.fired += 1
                 if due.deadline > state.now {
                     state.wall += Self.seconds(from: state.now, to: due.deadline)
                     state.now = due.deadline
@@ -94,6 +114,32 @@ public final class FakeClock: AppClock {
             guard let next else { return }
             next.handler()
         }
+    }
+
+    /// Сдвигает время, не вызывая обработчиков: наступившие таймеры ждут
+    /// `fire(at:)` либо `advance`. Так тест задаёт порядок, в котором
+    /// обработчики получают исполнение после срока.
+    public func move(by duration: Duration) {
+        state.withLock { state in
+            let target = state.now.advanced(by: duration)
+            state.wall += Self.seconds(from: state.now, to: target)
+            state.now = target
+        }
+    }
+
+    /// Вызывает обработчики наступивших таймеров с этим сроком — в порядке
+    /// планирования. Возвращает число вызванных.
+    @discardableResult
+    public func fire(at deadline: MonotonicInstant) -> Int {
+        let due = state.withLock { state -> [Scheduled] in
+            guard deadline <= state.now else { return [] }
+            let due = state.timers.filter { $0.deadline == deadline }.sorted { $0.id < $1.id }
+            state.timers.removeAll { $0.deadline == deadline }
+            state.fired += due.count
+            return due
+        }
+        for timer in due { timer.handler() }
+        return due.count
     }
 
     private static func seconds(from start: MonotonicInstant, to end: MonotonicInstant) -> TimeInterval {

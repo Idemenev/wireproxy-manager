@@ -41,7 +41,11 @@ final class AcceptanceStand: Sendable {
     let configURL: URL
     let port: UInt16
 
-    init(services: String? = nil, preflightLimit: TimeInterval = SystemPreflightRunner.timeLimit) throws {
+    /// `onStatus` получает каждое опубликованное состояние, в порядке публикации.
+    init(
+        services: String? = nil, preflightLimit: TimeInterval = SystemPreflightRunner.timeLimit,
+        onStatus: @escaping @Sendable (SupervisorStatus) -> Void = { _ in }
+    ) throws {
         fake = try FakeWireproxyInstallation()
         temporary = try TemporaryDirectory(prefix: "wpm-acceptance")
         directory = AppDirectory(url: temporary.url.appendingPathComponent("app", isDirectory: true))
@@ -54,7 +58,10 @@ final class AcceptanceStand: Sendable {
         let statuses = statuses
         supervisor = SystemSupervisor.make(
             directory: directory, settings: settings, logStore: log, preflight: SystemPreflightRunner(timeLimit: preflightLimit),
-            onChange: { statuses.add($0) })
+            onChange: {
+                statuses.add($0)
+                onStatus($0)
+            })
     }
 
     /// Ещё один супервизор над тем же каталогом приложения: приложение после перезапуска.
@@ -68,21 +75,10 @@ final class AcceptanceStand: Sendable {
         try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
     }
 
-    /// Порт loopback, который только что был свободен.
+    /// Свободный порт loopback для прокси заглушки.
     static func freePort() throws -> UInt16 {
-        let descriptor = socket(AF_INET, SOCK_STREAM, 0)
-        guard descriptor >= 0 else { throw NoFreePort() }
-        defer { close(descriptor) }
-        var address = sockaddr_in()
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
-        inet_pton(AF_INET, "127.0.0.1", &address.sin_addr)
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let ready = withUnsafeMutablePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(descriptor, $0, length) == 0 && getsockname(descriptor, $0, &length) == 0 }
-        }
-        guard ready else { throw NoFreePort() }
-        return UInt16(bigEndian: address.sin_port)
+        guard let port = LoopbackPort.free() else { throw NoFreePort() }
+        return port
     }
 
     var status: SupervisorStatus {

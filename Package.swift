@@ -30,6 +30,8 @@ let package = Package(
         // Измерения (R-17) и наблюдение за файлами и памятью (R-19).
         .executableTarget(
             name: "wpm-measure",
+            // Принадлежность процесса и audit token — механизм приложения (R-08), не своя копия.
+            dependencies: ["WireproxyCore", "WireproxySystem"],
             path: "Sources/wpm-measure"
         ),
         // Проверка конфигурации без вывода её содержимого (R-03).

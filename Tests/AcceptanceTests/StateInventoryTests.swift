@@ -43,6 +43,14 @@ import WireproxySystem
         case actor
         /// «Буфер чтения вывода процесса»: одна датаграмма до обработки, используется повторно.
         case outputBuffer
+        /// «Состояние соединения по каждому прокси»: по одному значению на прокси.
+        case connectivity
+        /// «Текущая проверка, метка поколения и расписание»: одна проверка, одна метка, одно расписание.
+        case schedule
+        /// «Учётные данные прокси работающего экземпляра» и его адреса: по паре значений на прокси.
+        case proxyParameters
+        /// Объекты AppKit списком: строки меню.
+        case interfaceList
     }
 
     /// Граница строки «Буфер чтения вывода процесса», байт.
@@ -58,15 +66,29 @@ import WireproxySystem
             "quitRequestedByUser": .operation,
             "instanceLock": .component, "statusItem": .component, "settingsWindow": .component,
             "supervisor": .actor, "settingsStore": .settings,
+            // Копия состояний соединения, опубликованных планировщиком: по ней строятся строки прокси.
+            "connectivity": .connectivity, "scheduler": .actor, "wakeObserver": .component,
+        ],
+        "WakeObserver": ["subscription": .dependency],
+        // Планировщик проверок соединения: обходится внутри своего исполнителя.
+        "CheckScheduler": [
+            "proxies": .connectivity, "schedule": .schedule, "run": .schedule, "outcomes": .schedule,
+            "deadlineTimer": .schedule, "nextTimer": .schedule, "windowTimer": .schedule, "nextTrigger": .schedule,
+            "retryStep": .schedule, "instance": .schedule, "stoppedInstance": .schedule, "lastStart": .schedule, "gate": .component,
+            // Запросы одной проверки и период работы, которым помечены публикации.
+            "requests": .schedule, "period": .schedule,
+            "endpoints": .proxyParameters, "checkURL": .settings,
+            "probe": .dependency, "clock": .dependency, "logStore": .dependency, "onChange": .dependency, "observe": .dependency,
         ],
         "FileInstanceLock": ["descriptor": .operation, "directory": .dependency, "openLockFile": .dependency],
-        "StatusItemController": ["item": .interface, "actions": .dependency, "items": .component],
+        "StatusItemController": ["item": .interface, "actions": .dependency, "items": .component, "proxyItems": .interfaceList],
         "MenuItems": [
-            "menu": .interface, "status": .interface, "notice": .interface, "hint": .interface, "start": .interface,
-            "stop": .interface, "restart": .interface, "settings": .interface, "quit": .interface,
+            "menu": .interface, "status": .interface, "notice": .interface, "hint": .interface, "proxiesStart": .interface,
+            "start": .interface, "stop": .interface, "restart": .interface, "checkNow": .interface, "settings": .interface,
+            "quit": .interface,
         ],
         "SettingsWindowController": ["store": .settings, "onChange": .dependency, "view": .component],
-        "SettingsView": ["binary": .component, "configuration": .component],
+        "SettingsView": ["binary": .component, "configuration": .component, "checkURL": .interface, "checkURLMessage": .interface],
         "PathRow": ["label": .interface, "path": .interface, "button": .interface],
         // Супервизор и компоненты, до которых от него можно дойти.
         "Supervisor": [
@@ -91,6 +113,15 @@ import WireproxySystem
         "SystemTimer": ["source": .dependency],
         // Компоненты, которые живут в замыканиях и на стеке операций: обходятся сами по себе.
         "DeferredTermination": ["isReleased": .operation, "held": .operation, "handler": .dependency],
+        "ProbeAttempt": [
+            "outcome": .operation, "continuation": .operation, "isStarted": .operation, "isDelivered": .operation,
+            "deadline": .operation, "now": .dependency, "onFinish": .dependency, "deliver": .dependency,
+        ],
+        "CheckGate": [
+            "pending": .operation, "wasInterrupted": .operation, "running": .operation, "runningSince": .operation,
+            "period": .operation, "permit": .operation, "startNotAfter": .operation, "isWakePending": .operation,
+            "isPreparingRestart": .operation, "clock": .dependency,
+        ],
         "OutputReader": [
             "started": .operation, "finished": .operation, "drainBuffer": .outputBuffer,
             "descriptor": .dependency, "datagramLimit": .dependency, "consumer": .dependency, "queue": .dependency,
@@ -111,6 +142,10 @@ import WireproxySystem
         "ProcessExitMonitor": ["finished"],
         "OutputReader": ["started", "finished"],
         "FileInstanceLock": ["descriptor"],
+        "ProbeAttempt": ["outcome", "continuation", "isStarted", "isDelivered"],
+        "CheckGate": [
+            "pending", "wasInterrupted", "running", "runningSince", "period", "permit", "startNotAfter", "isWakePending", "isPreparingRestart",
+        ],
     ]
 
     /// Служебное значение текущей операции: зачем хранится и в каких границах.
@@ -166,6 +201,39 @@ import WireproxySystem
         "DeferredTermination.held": .init(
             purpose: "событие завершения, удержанное до конца запуска либо взятия процесса под управление",
             bound: "одно значение; до конца операции"),
+        "ProbeAttempt.outcome": .init(
+            purpose: "итог одной проверки: задаётся один раз — ответом, ошибкой, сроком либо отменой", bound: "одно значение; до конца проверки"),
+        "ProbeAttempt.continuation": .init(purpose: "ожидание итога одной проверки", bound: "одно значение; до конца проверки"),
+        "ProbeAttempt.isStarted": .init(
+            purpose: "соединение проверки начато: при задании итога его нужно закрыть", bound: "одно значение; до конца проверки"),
+        "ProbeAttempt.isDelivered": .init(
+            purpose: "обработчик окончания проверки завершён: итог можно выдать ожидающему", bound: "одно значение; до конца проверки"),
+        "ProbeAttempt.deadline": .init(purpose: "срок одной проверки: сверяется при выборе итога и при старте соединения", bound: "одно значение; до конца проверки"),
+        "CheckGate.pending": .init(
+            purpose: "последнее опубликованное супервизором состояние, ещё не применённое планировщиком",
+            bound: "одно значение; до применения планировщиком"),
+        "CheckGate.wasInterrupted": .init(
+            purpose: "с прошлого применения процесс выходил из Running либо сменился экземпляр", bound: "одно значение"),
+        "CheckGate.running": .init(
+            purpose: "маркер запуска работающего экземпляра по последнему состоянию супервизора", bound: "одно значение"),
+        "CheckGate.runningSince": .init(
+            purpose: "момент, когда записан вход работающего экземпляра в Running: от него считается стартовое окно",
+            bound: "одно значение; пока экземпляр в Running"),
+        "CheckGate.period": .init(
+            purpose: "период работы: метка, заменяемая при каждом входе в Running и выходе из него; ею помечены публикации",
+            bound: "одно значение; не счётчик"),
+        "CheckGate.permit": .init(
+            purpose: "проверка, допущенная к соединениям и к результату; отзывается записью состояния супервизора",
+            bound: "одно значение; до конца проверки"),
+        "CheckGate.startNotAfter": .init(
+            purpose: "конец стартового окна для допущенной стартовой проверки, к которой не присоединилась ручная",
+            bound: "одно значение; до конца проверки"),
+        "CheckGate.isPreparingRestart": .init(
+            purpose: "по последнему состоянию идёт подготовка перезапуска: ручная команда Check Now не принимается (FR-011)",
+            bound: "одно значение"),
+        "CheckGate.isWakePending": .init(
+            purpose: "задача применения состояния в планировщике создана и ещё не начата: вторая не создаётся",
+            bound: "одно значение"),
         "OutputReader.started": .init(purpose: "чтение вывода процесса начато", bound: "одно значение"),
         "OutputReader.finished": .init(purpose: "чтение вывода окончено, сокет закрыт", bound: "одно значение"),
         "FileInstanceLock.descriptor": .init(
@@ -188,6 +256,10 @@ import WireproxySystem
         // Адреса в сообщении о занятых адресах.
         (".proxyAddressUnavailable", 1),
         ("stopTimers", 2), ("deliveredSignals", 2),
+        // Планировщик: по значению на прокси; стенд использует конфигурацию с одним прокси.
+        ("proxies", 1), ("endpoints", 1), ("outcomes", 1), ("requests", 1), (".lastResult", 1),
+        // Строки меню: строка и пояснение на прокси.
+        ("proxyItems", 2),
     ]
 
     /// Итог обхода в одной точке сценария.
@@ -261,11 +333,17 @@ import WireproxySystem
                 if let inner = unwrapped(child), !(inner is NSObject) || !typeName(inner).hasPrefix("NS") {
                     report.issues.append("'\(type).\(name)' holds '\(typeName(inner))', which is not an AppKit object")
                 }
+            case .interfaceList:
+                let list = (unwrapped(child) as? [Any]) ?? []
+                report.collections[childPath] = list.count
+                if !list.allSatisfy({ $0 is NSObject && typeName($0).hasPrefix("NS") }) {
+                    report.issues.append("'\(type).\(name)' holds values that are not AppKit objects")
+                }
             case .outputBuffer:
                 if let buffer = child as? UnsafeMutableRawBufferPointer, buffer.count > outputBufferLimit {
                     report.issues.append("'\(type).\(name)' holds \(buffer.count) bytes, the bound is \(outputBufferLimit)")
                 }
-            case .operation, .processState, .token:
+            case .operation, .processState, .token, .connectivity, .schedule, .proxyParameters:
                 if row == .operation, operationValues["\(type).\(name)"] == nil {
                     report.issues.append("operation value '\(type).\(name)' has no stated purpose and bound")
                 }
@@ -321,6 +399,15 @@ import WireproxySystem
                 report.issues.append("collection '\(path)' holds \(count) elements, the bound is \(bound.limit)")
             }
         }
+        return report
+    }
+
+    /// Обход состояния планировщика проверок; выполняется внутри актора.
+    @discardableResult
+    static func inspect(_ scheduler: CheckScheduler, at point: String) async -> Report {
+        let report = await scheduler.inspectState { scheduler in report(of: scheduler) }
+        for issue in report.issues { Issue.record("\(issue) (at \(point))") }
+        #expect(report.present.count >= 10, "only \(report.present.count) stored values of the scheduler were found at \(point)")
         return report
     }
 
@@ -406,7 +493,9 @@ import WireproxySystem
 
         // Запуск отклонён: адрес занят.
         let holder = socket(AF_INET, SOCK_STREAM, 0)
-        defer { close(holder) }
+        // Сокет закрывается ровно один раз: его номер система может тут же выдать другому сокету.
+        var isHolding = true
+        defer { if isHolding { close(holder) } }
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
@@ -420,6 +509,7 @@ import WireproxySystem
         #expect(await stand.noticeText()?.hasPrefix("Proxy address unavailable") == true)
         await Self.inspect(supervisor, at: "Start refused for the address")
         close(holder)
+        isHolding = false
 
         // Сбой: процесс завершён сигналом без команды приложения.
         _ = await supervisor.start()
@@ -525,21 +615,36 @@ import WireproxySystem
         #expect(before.present["composition.statusItem"] == false)
         #expect(before.present["composition.status"] == true)
 
+        // Адрес проверки в тесте — имя, которое не разрешается нигде: наружу запросов нет.
+        stand.settings.set("https://check.wpm-test.invalid/generate_204", for: .checkURL)
         composition.assemble(directory: stand.directory, store: stand.settings)
         let supervisor: Supervisor = try #require(Self.stored("supervisor", of: composition))
+        let scheduler: CheckScheduler = try #require(Self.stored("scheduler", of: composition))
         /// Копия состояния в композиции догнала состояние супервизора.
         func shows(_ state: ProcessState) async -> Bool {
             await stand.eventually {
                 await MainActor.run { Self.stored("status", of: composition, as: SupervisorStatus.self)?.process == state }
             }
         }
+        /// Копия состояний соединения в композиции — такая же, как у планировщика.
+        func showsConnectivity(_ expected: @escaping @Sendable ([ConnectivityState]) -> Bool) async -> Bool {
+            await stand.eventually {
+                let copy = await MainActor.run { Self.stored("connectivity", of: composition, as: ShownConnectivity.self)?.snapshot }
+                return await scheduler.connectivity == copy && expected(copy?.proxies.map(\.state) ?? [])
+            }
+        }
         let assembled = Self.inspect(object: delegate, at: "assembly")
         #expect(assembled.present["composition.statusItem"] == true)
         #expect(assembled.present["composition.statusItem.items"] == true)
+        #expect(assembled.present["composition.wakeObserver"] == true)
         #expect(assembled.present["composition.settingsWindow"] == false)
         #expect(assembled.present["composition.instanceLock"] == false)
         #expect(assembled.flags["composition.quitRequestedByUser"] == false)
+        // Процесс не работает: одна строка «Connection: Not checked».
+        #expect(assembled.collections["composition.statusItem.proxyItems"] == 1)
         await Self.inspect(supervisor, at: "assembly")
+        let idle = await Self.inspect(scheduler, at: "assembly")
+        #expect(idle.collections["proxies"] == 0 && idle.present["run"] == false && idle.present["nextTimer"] == false)
 
         // Start принимается, когда восстановление управления, начатое сборкой, окончено.
         #expect(await stand.eventually { await supervisor.start() == .accepted })
@@ -550,12 +655,42 @@ import WireproxySystem
         let items = try #require(Mirror(reflecting: composition).descendant("statusItem", "some", "items", "some"))
         #expect(Self.stored("status", of: items, as: NSMenuItem.self)?.title == "Process: Running")
 
+        // Проверки соединения. Прокси заглушки не слушает: стартовая проверка
+        // неудачна, её результат запомнен, а в меню — `Checking…` (FR-027).
+        #expect(await stand.eventually { await scheduler.schedule.lastResult != nil })
+        let startup = await Self.inspect(scheduler, at: "failed startup check")
+        #expect(startup.collections["proxies"] == 1 && startup.collections["endpoints"] == 1)
+        #expect(startup.collections["schedule.lastResult"] == 1)
+        #expect(startup.present["windowTimer"] == true && startup.present["nextTimer"] == true)
+        #expect(await showsConnectivity { $0 == [.checking] })
+        Self.inspect(object: delegate, at: "Checking…")
+        // Check Now: результат ручной проверки публикуется при любом исходе.
+        #expect(await stand.eventually { await scheduler.run == nil })
+        _ = await scheduler.checkNow()
+        #expect(await showsConnectivity { states in states.count == 1 && { if case .unavailable = states[0] { true } else { false } }() })
+        let unavailable = Self.inspect(object: delegate, at: "Check Now")
+        // Строка прокси и причина под ней.
+        #expect(unavailable.collections["composition.statusItem.proxyItems"] == 2)
+        await Self.inspect(scheduler, at: "Check Now")
+        // Выход из сна и смена адреса проверки: прежний результат устарел.
+        await scheduler.systemDidWake()
+        #expect(await showsConnectivity { $0 == [.checking] })
+        let woken = await Self.inspect(scheduler, at: "wake")
+        #expect(woken.present["run"] == false && woken.present["windowTimer"] == false && woken.present["nextTimer"] == true)
+        await scheduler.checkURLChanged(try #require(URL(string: "https://check.wpm-test.invalid/other")))
+        await Self.inspect(scheduler, at: "check address changed")
+        Self.inspect(object: delegate, at: "check address changed")
+
         // Сбой: процесс завершён без команды приложения.
         let pid = try #require(await supervisor.status.managed?.token?.pid)
         kill(pid, SIGKILL)
         #expect(await shows(.failed(.signal(SIGKILL))))
         let failed = Self.inspect(object: delegate, at: "crash")
         #expect(failed.collections["composition.status.managed.listeners"] == nil)
+        // Процесса нет: состояния соединения нет, таймеров расписания нет.
+        #expect(await showsConnectivity { $0.isEmpty })
+        let afterCrash = await Self.inspect(scheduler, at: "crash")
+        #expect(afterCrash == idle)
 
         _ = await supervisor.start()
         #expect(await shows(.running))
@@ -563,11 +698,13 @@ import WireproxySystem
         Self.inspect(object: delegate, at: "Restart")
         _ = await supervisor.stop()
         #expect(await shows(.stopped))
+        #expect(await showsConnectivity { $0.isEmpty })
         let stopped = Self.inspect(object: delegate, at: "Stop")
         await Self.inspect(supervisor, at: "Stop")
         // Циклы не добавляют значений: состав тот же, что сразу после сборки.
         #expect(stopped.present.keys.sorted() == assembled.present.keys.sorted())
-        #expect(stopped.collections.isEmpty)
+        #expect(stopped.collections == assembled.collections)
+        #expect(await Self.inspect(scheduler, at: "Stop") == idle)
 
         // Окно настроек: создаётся по команде Settings…; здесь — без показа на экране.
         let window = SettingsWindowController(store: stand.settings) {}
@@ -592,6 +729,7 @@ import WireproxySystem
         defer { monitor.cancel() }
         let objects: [Any] = [
             LaunchCancellation(), DeferredTermination { _ in }, SystemPreflightRunner(), monitor, reader, lock,
+            ProbeAttempt(deadline: MonotonicInstant(nanoseconds: 0), now: { MonotonicInstant(nanoseconds: 0) }), CheckGate(clock: FakeClock()),
         ]
 
         #expect(Set(objects.map(Self.typeName)) == Set(Self.snapshots.keys))

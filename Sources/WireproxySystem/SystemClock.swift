@@ -15,6 +15,12 @@ public final class SystemClock: AppClock {
         MonotonicInstant(nanoseconds: DispatchTime.now().uptimeNanoseconds)
     }
 
+    /// Момент шкалы порта часов как срок очереди GCD: шкала одна — время
+    /// работы системы. Так проба ждёт тот же срок, что задал планировщик (FR-026).
+    public static func dispatchTime(_ instant: MonotonicInstant) -> DispatchTime {
+        DispatchTime(uptimeNanoseconds: max(instant.nanoseconds, 1))
+    }
+
     public func wallTime() -> Date {
         Date()
     }
@@ -23,7 +29,7 @@ public final class SystemClock: AppClock {
         let source = DispatchSource.makeTimerSource(flags: .strict, queue: queue)
         let timer = SystemTimer(source: source)
         source.schedule(
-            deadline: DispatchTime(uptimeNanoseconds: max(deadline.nanoseconds, 1)),
+            deadline: Self.dispatchTime(deadline),
             repeating: .never,
             leeway: .nanoseconds(0)
         )

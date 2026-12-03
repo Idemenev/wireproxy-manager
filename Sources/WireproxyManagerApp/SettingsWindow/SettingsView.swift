@@ -1,7 +1,8 @@
 import AppKit
 
-/// Содержимое окна настроек (contracts/ui.md, «Окно настроек»). В истории 1 —
-/// расположение исполняемого файла wireproxy и файла конфигурации (FR-004).
+/// Содержимое окна настроек (contracts/ui.md, «Окно настроек»): расположение
+/// исполняемого файла wireproxy и файла конфигурации (FR-004), адрес проверки
+/// соединения и возврат адреса по умолчанию (FR-043, FR-044).
 @MainActor
 final class SettingsView: NSView {
     /// Строка настройки: подпись, путь и кнопка выбора файла.
@@ -30,14 +31,31 @@ final class SettingsView: NSView {
 
     let binary: PathRow
     let configuration: PathRow
+    /// Поле адреса проверки: значение принимается по Enter и при уходе из поля.
+    let checkURL: NSTextField
+    /// Сообщение об отклонённом адресе; пусто, пока адрес принят.
+    let checkURLMessage: NSTextField
 
-    init(target: AnyObject, chooseBinary: Selector, chooseConfiguration: Selector) {
+    init(
+        target: AnyObject, chooseBinary: Selector, chooseConfiguration: Selector, commitCheckURL: Selector,
+        restoreDefaultCheckURL: Selector
+    ) {
         binary = PathRow(title: "Wireproxy binary", target: target, action: chooseBinary)
         configuration = PathRow(title: "Configuration file", target: target, action: chooseConfiguration)
-        super.init(frame: NSRect(x: 0, y: 0, width: 560, height: 110))
+        checkURL = NSTextField(string: "")
+        checkURL.target = target
+        checkURL.action = commitCheckURL
+        checkURL.lineBreakMode = .byTruncatingMiddle
+        checkURLMessage = NSTextField(labelWithString: "")
+        checkURLMessage.textColor = .systemRed
+        checkURLMessage.lineBreakMode = .byTruncatingTail
+        let checkLabel = NSTextField(labelWithString: "Connectivity check URL")
+        let restore = NSButton(title: "Restore Default", target: target, action: restoreDefaultCheckURL)
+        super.init(frame: NSRect(x: 0, y: 0, width: 600, height: 170))
 
         let grid = NSGridView(views: [
             [binary.label, binary.path, binary.button], [configuration.label, configuration.path, configuration.button],
+            [checkLabel, checkURL, restore], [NSGridCell.emptyContentView, checkURLMessage, NSGridCell.emptyContentView],
         ])
         grid.translatesAutoresizingMaskIntoConstraints = false
         grid.rowSpacing = 12

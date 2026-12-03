@@ -92,8 +92,9 @@ import WireproxySystem
         // Новое содержимое прошло проверку заново и только потом запущено.
         #expect(await stand.status.process == .running)
         #expect(await stand.status.managed?.listeners.map(\.port) == [otherPort])
-        let journal = try stand.fake.journal()
-        #expect(journal.map(\.mode) == ["check", "check", "run"])
+        // Запись о запуске заглушка делает чуть позже, чем приложение подтверждает запуск.
+        let journal = try stand.fake.waitForJournal(count: 3)
+        try #require(journal.map(\.mode) == ["check", "check", "run"])
         #expect(journal[0].inputSHA256 != journal[1].inputSHA256)
         #expect(journal[1].inputSHA256 == journal[2].inputSHA256)
         _ = await stand.supervisor.stop()
@@ -118,7 +119,7 @@ import WireproxySystem
         // Запущено содержимое файла, на который ссылка указывает теперь, и оно проверено.
         #expect(await stand.status.process == .running)
         #expect(await stand.status.managed?.listeners.map(\.port) == [otherPort])
-        #expect(try stand.fake.journal().map(\.mode) == ["check", "check", "run"])
+        #expect(try stand.fake.waitForJournal(count: 3).map(\.mode) == ["check", "check", "run"])
         _ = await stand.supervisor.stop()
     }
 

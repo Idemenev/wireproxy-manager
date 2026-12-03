@@ -2,6 +2,9 @@ import Foundation
 
 /// Настройки приложения (data-model.md `Settings`). Секретов среди них нет.
 public struct Settings: Sendable, Equatable {
+    /// Сообщение окна настроек об отклонённом адресе проверки (FR-044).
+    public static let checkURLRefusedMessage = "Address not accepted: an https URL is required. The previous address is kept."
+
     /// Адрес проверки по умолчанию (FR-022).
     public static let defaultCheckURL = URL(string: "https://www.gstatic.com/generate_204")!
 
@@ -52,7 +55,8 @@ public struct Settings: Sendable, Equatable {
         checkURL = Self.defaultCheckURL
     }
 
-    /// Корректный адрес проверки: URL со схемой `https` и непустым хостом (R-20).
+    /// Корректный адрес проверки: URL со схемой `https` и узлом, который можно
+    /// подставить в запрос (R-20).
     public static func validatedCheckURL(_ text: String) -> URL? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard
@@ -61,8 +65,9 @@ public struct Settings: Sendable, Equatable {
             let components = URLComponents(string: trimmed),
             components.scheme?.lowercased() == "https",
             let host = components.host, !host.isEmpty,
-            components.port.map({ (1...65535).contains($0) }) ?? true,
-            let url = URL(string: trimmed)
+            let url = URL(string: trimmed),
+            CheckParameters.requestHost(of: url) != nil,
+            CheckParameters.requestPort(of: url) != nil
         else { return nil }
         return url
     }

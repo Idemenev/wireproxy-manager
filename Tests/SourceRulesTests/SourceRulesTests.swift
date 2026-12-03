@@ -114,6 +114,28 @@ enum SourceRules {
         return found
     }
 
+    /// Модуль проверки соединения (FR-072, R-19): из приложения он получает
+    /// только адрес проверки и параметры прокси. К хранилищу логов, настройкам
+    /// и состоянию приложения у него доступа нет.
+    static let probeIsolationRule = "connectivity probe reaches beyond the check address and proxy parameters"
+    static let probePrefix = "Sources/WireproxySystem/Probe/"
+    static let probeForbidden = [
+        "LogStore", "StoredLogRecord", "LogSource", "DiagnosticMessage", "MessageCatalogue", "SettingsStore", "Settings",
+        "Supervisor", "SupervisorStatus", "CheckScheduler", "InstanceRecord", "ManagedProcess", "ConfigSnapshot",
+        "UserDefaults", "ProcessInfo", "FileManager", "FileHandle", "NotificationCenter",
+    ]
+
+    static func probeIsolationViolations(in files: [(path: String, text: String)]) -> [Violation] {
+        let expression = try! Regex(#"\b(\#(probeForbidden.joined(separator: "|")))\b"#).wordBoundaryKind(.simple)
+        var found: [Violation] = []
+        for file in files where file.path.hasPrefix(probePrefix) {
+            for (index, line) in strippingComments(file.text).components(separatedBy: "\n").enumerated() where line.contains(expression) {
+                found.append(Violation(rule: probeIsolationRule, file: file.path, line: index + 1))
+            }
+        }
+        return found
+    }
+
     /// Условие компиляции явно выделенной тестовой сборки приложения.
     static let testBuildCondition = "WPM_TEST_BUILD"
     /// Признаки кода, допустимого только в тестовой сборке: подмена каталога приложения.
@@ -259,6 +281,11 @@ enum SourceRules {
                 "ProcessExitMonitor": ["finished"],
                 "OutputReader": ["finished", "started"],
                 "FileInstanceLock": ["descriptor"],
+                "ProbeAttempt": ["continuation", "isDelivered", "isStarted", "outcome"],
+                "CheckGate": [
+                    "isPreparingRestart", "isWakePending", "pending", "period", "permit", "running", "runningSince", "startNotAfter",
+                    "wasInterrupted",
+                ],
             ])
     }
 
@@ -297,6 +324,25 @@ enum SourceRules {
         #expect(SourceRules.hiddenStateViolations(in: [(path, "// let count = Mutex(0)\nstruct Plain {}\n")]).isEmpty)
     }
 
+    @Test func connectivityProbeSeesOnlyTheCheckAddressAndProxyParameters() throws {
+        let sources = try SourceRules.repositorySources()
+        // Модуль пробы существует: правило действительно что-то проверяет.
+        #expect(sources.contains { $0.path.hasPrefix(SourceRules.probePrefix) })
+        let violations = SourceRules.probeIsolationViolations(in: sources)
+        #expect(violations.isEmpty, "\(violations.map(\.description).joined(separator: "\n"))")
+
+        let probe = "Sources/WireproxySystem/Probe/TunnelProbe.swift"
+        for line in [
+            "let store: any LogStore", "let records: [StoredLogRecord] = []", "let settings = Settings.load(from: store)",
+            "UserDefaults.standard.string(forKey: \"checkURL\")", "let status: SupervisorStatus", "ProcessInfo.processInfo.environment",
+        ] {
+            #expect(SourceRules.probeIsolationViolations(in: [(probe, line)]).count == 1, "\(line)")
+            #expect(SourceRules.probeIsolationViolations(in: [("Sources/WireproxyCore/Connectivity/CheckScheduler.swift", line)]).isEmpty)
+        }
+        // Адрес проверки и параметры прокси — допустимы.
+        #expect(SourceRules.probeIsolationViolations(in: [(probe, "let url = request.checkURL; let port = request.proxyPort")]).isEmpty)
+    }
+
     static func rules(violatedBy text: String, at path: String) -> Set<String> {
         Set(SourceRules.violations(in: [(path, text)]).map(\.rule))
     }
@@ -312,7 +358,7 @@ enum SourceRules {
         #expect(Self.rules(violatedBy: line, at: "Sources/WireproxyCore/Connectivity/CheckScheduler.swift").contains(rule))
         #expect(Self.rules(violatedBy: line, at: "Sources/WireproxyManagerApp/Composition.swift").contains(rule))
         #expect(Self.rules(violatedBy: line, at: "Sources/WireproxySystem/LogStorage/SegmentedLogStore.swift").contains(rule))
-        #expect(!Self.rules(violatedBy: line, at: "Sources/WireproxySystem/Probe/URLSessionProbe.swift").contains(rule))
+        #expect(!Self.rules(violatedBy: line, at: "Sources/WireproxySystem/Probe/TunnelProbe.swift").contains(rule))
     }
 
     @Test(arguments: [
@@ -347,7 +393,7 @@ enum SourceRules {
     func diskAndSettingsWritesAreAllowedOnlyInTheStores(line: String) {
         let rule = "disk or settings write outside the stores"
         #expect(Self.rules(violatedBy: line, at: "Sources/WireproxyCore/Supervisor/Supervisor.swift").contains(rule))
-        #expect(Self.rules(violatedBy: line, at: "Sources/WireproxySystem/Probe/URLSessionProbe.swift").contains(rule))
+        #expect(Self.rules(violatedBy: line, at: "Sources/WireproxySystem/Probe/TunnelProbe.swift").contains(rule))
         #expect(Self.rules(violatedBy: line, at: "Sources/WireproxyManagerApp/AppDelegate.swift").contains(rule))
         #expect(Self.rules(violatedBy: line, at: "Sources/wpm-config-check/main.swift").contains(rule))
         #expect(!Self.rules(violatedBy: line, at: "Sources/WireproxySystem/Settings/UserDefaultsSettingsStore.swift").contains(rule))
@@ -371,7 +417,7 @@ enum SourceRules {
         for path in [
             "Sources/WireproxySystem/ProcessControl/AuditTokenSignalSender.swift",
             "Sources/WireproxySystem/ProcessControl/ProcessLauncher.swift",
-            "Sources/WireproxySystem/Probe/URLSessionProbe.swift",
+            "Sources/WireproxySystem/Probe/TunnelProbe.swift",
             "Sources/WireproxyManagerApp/Composition.swift",
             "Sources/wpm-measure/main.swift",
         ] {
@@ -381,7 +427,7 @@ enum SourceRules {
 
     @Test func allowedCodeAndCommentsAreNotFlagged() {
         let text = """
-            // kill(pid, SIGINT) не используется нигде; URLSession — только в пробе.
+            // kill(pid, SIGINT) не используется нигде; NWConnection — только в пробе.
             /* process.terminate()
                UserDefaults.standard */
             NSApplication.shared.terminate(nil)

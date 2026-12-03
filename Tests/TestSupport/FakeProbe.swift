@@ -3,7 +3,9 @@ import Synchronization
 import WireproxyCore
 
 /// Подставная проба соединения: запрос не отправляется; вызов ждёт, пока тест
-/// не завершит его методом `complete`.
+/// не завершит его методом `complete`. «Соединение» начинается через допуск,
+/// как у настоящей пробы: запрос, не получивший допуска, не начат и в
+/// `requests` не попадает.
 public final class FakeConnectivityProbe: ConnectivityProbe {
     private struct Pending {
         var id: Int
@@ -16,6 +18,10 @@ public final class FakeConnectivityProbe: ConnectivityProbe {
         var requests: [ProbeRequest] = []
         var pending: [Pending] = []
         var cancelled: [ProbeRequest] = []
+        var refused: [ProbeRequest] = []
+        var answered = 0
+        var beforeStart: (@Sendable (ProbeRequest) -> Void)?
+        var onCancel: (@Sendable (ProbeRequest) -> Void)?
     }
 
     private let state = Mutex(State())
@@ -28,16 +34,47 @@ public final class FakeConnectivityProbe: ConnectivityProbe {
     /// Запросы, которые ещё не завершены.
     public var pendingRequests: [ProbeRequest] { state.withLock { $0.pending.map(\.request) } }
 
+    /// Сколько незавершённых запросов уже ждут ответа: их можно завершить методом `complete`.
+    public var answerableCount: Int { state.withLock { $0.pending.filter { $0.continuation != nil }.count } }
+
     /// Запросы, отменённые вызывающей стороной.
     public var cancelledRequests: [ProbeRequest] { state.withLock { $0.cancelled } }
 
-    public func check(_ request: ProbeRequest) async -> ProbeOutcome {
-        let id = state.withLock { state -> Int in
-            state.nextID += 1
-            state.requests.append(request)
-            state.pending.append(Pending(id: state.nextID, request: request, continuation: nil))
-            return state.nextID
+    /// Запросы, не получившие допуска: соединение не начато.
+    public var refusedRequests: [ProbeRequest] { state.withLock { $0.refused } }
+
+    /// Сколько вызовов проверки получили итог: каждый из них вернётся планировщику ответом.
+    public var answeredCount: Int { state.withLock { $0.answered } }
+
+    /// Вызывается в задаче запроса перед запросом допуска: тест удерживает в нём запрос до нужного момента.
+    public func beforeStart(_ handler: (@Sendable (ProbeRequest) -> Void)?) {
+        state.withLock { $0.beforeStart = handler }
+    }
+
+    /// Вызывается в обработчике отмены запроса, до его завершения.
+    public func onCancel(_ handler: (@Sendable (ProbeRequest) -> Void)?) {
+        state.withLock { $0.onCancel = handler }
+    }
+
+    public func check(_ request: ProbeRequest, permit: CheckPermit) async -> ProbeOutcome {
+        state.withLock { $0.beforeStart }?(request)
+        var admitted = 0
+        let isAdmitted = permit.admit { _ in
+            admitted = state.withLock { state -> Int in
+                state.nextID += 1
+                state.requests.append(request)
+                state.pending.append(Pending(id: state.nextID, request: request, continuation: nil))
+                return state.nextID
+            }
         }
+        guard isAdmitted else {
+            state.withLock {
+                $0.refused.append(request)
+                $0.answered += 1
+            }
+            return .failure(reason: .connectionFailed, systemErrorCode: nil)
+        }
+        let id = admitted
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let alreadyGone = state.withLock { state -> Bool in
@@ -46,14 +83,17 @@ public final class FakeConnectivityProbe: ConnectivityProbe {
                     return false
                 }
                 if alreadyGone {
+                    state.withLock { $0.answered += 1 }
                     continuation.resume(returning: .failure(reason: .connectionFailed, systemErrorCode: nil))
                 }
             }
         } onCancel: {
+            state.withLock { $0.onCancel }?(request)
             let continuation = state.withLock { state -> CheckedContinuation<ProbeOutcome, Never>? in
                 guard let index = state.pending.firstIndex(where: { $0.id == id }) else { return nil }
                 let entry = state.pending.remove(at: index)
                 state.cancelled.append(entry.request)
+                if entry.continuation != nil { state.answered += 1 }
                 return entry.continuation
             }
             continuation?.resume(returning: .failure(reason: .connectionFailed, systemErrorCode: nil))
@@ -68,6 +108,7 @@ public final class FakeConnectivityProbe: ConnectivityProbe {
             guard let index = state.pending.firstIndex(where: {
                 $0.request.proxyPort == proxyPort && $0.continuation != nil
             }) else { return nil }
+            state.answered += 1
             return state.pending.remove(at: index).continuation
         }
         continuation?.resume(returning: outcome)

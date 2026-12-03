@@ -1,7 +1,8 @@
 import AppKit
 
-/// Пункты меню значка (contracts/ui.md, «Меню»). В истории 1 — состояние
-/// процесса, ошибка операции и команды Start, Stop, Restart, Settings…, Quit.
+/// Пункты меню значка (contracts/ui.md, «Меню»): состояние процесса, ошибка
+/// операции, строки прокси и команды Start, Stop, Restart, Check Now,
+/// Settings…, Quit.
 @MainActor
 struct MenuItems {
     let menu: NSMenu
@@ -9,9 +10,12 @@ struct MenuItems {
     let status: NSMenuItem
     let notice: NSMenuItem
     let hint: NSMenuItem
+    /// Разделитель, после которого идут строки прокси.
+    let proxiesStart: NSMenuItem
     let start: NSMenuItem
     let stop: NSMenuItem
     let restart: NSMenuItem
+    let checkNow: NSMenuItem
     let settings: NSMenuItem
     let quit: NSMenuItem
 }
@@ -20,7 +24,8 @@ struct MenuItems {
 enum MenuBuilder {
     /// Собирает меню; команды отправляются объекту `target`.
     static func build(
-        target: AnyObject, start: Selector, stop: Selector, restart: Selector, settings: Selector, quit: Selector
+        target: AnyObject, start: Selector, stop: Selector, restart: Selector, checkNow: Selector, settings: Selector,
+        quit: Selector
     ) -> MenuItems {
         let menu = NSMenu()
         // Доступность команд задаёт модель меню, а не автоматическая проверка AppKit.
@@ -38,12 +43,14 @@ enum MenuBuilder {
         }
 
         let items = MenuItems(
-            menu: menu, status: line(), notice: line(), hint: line(),
+            menu: menu, status: line(), notice: line(), hint: line(), proxiesStart: .separator(),
             start: command("Start", start), stop: command("Stop", stop), restart: command("Restart", restart),
-            settings: command("Settings…", settings, key: ","), quit: command("Quit", quit, key: "q"))
+            checkNow: command("Check Now", checkNow), settings: command("Settings…", settings, key: ","),
+            quit: command("Quit", quit, key: "q"))
+        // Строки прокси вставляются после `proxiesStart` при каждом обновлении меню.
         for item in [
-            items.status, items.notice, items.hint, .separator(), items.start, items.stop, items.restart, .separator(),
-            items.settings, .separator(), items.quit,
+            items.status, items.notice, items.hint, items.proxiesStart, .separator(), items.start, items.stop, items.restart,
+            items.checkNow, .separator(), items.settings, .separator(), items.quit,
         ] {
             menu.addItem(item)
         }

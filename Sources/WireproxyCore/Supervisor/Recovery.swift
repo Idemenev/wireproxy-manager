@@ -95,8 +95,8 @@ public struct Recovery: Sendable {
                     let hasVariables = proxy.usernameVariable != nil || proxy.passwordVariable != nil
                     return ProxyEndpoint(
                         kind: proxy.kind, host: proxy.host, port: proxy.port,
-                        // Учётные данные восстановленного процесса читаются из его окружения в истории 2.
-                        credentials: hasVariables ? .notRecovered : .none,
+                        // Учётные данные — из окружения самого процесса: итог проверки принадлежности «свой».
+                        credentials: CheckParameters.recoveredCredentials(of: proxy, from: owned.traits.environment),
                         credentialVariables: hasVariables
                             ? ProxyCredentialVariables(username: proxy.usernameVariable, password: proxy.passwordVariable) : nil)
                 },

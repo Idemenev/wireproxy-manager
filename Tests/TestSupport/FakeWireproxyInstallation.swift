@@ -14,6 +14,29 @@ public struct FakeWireproxyInstallation: Sendable {
         public var inputBytes: Int
     }
 
+    /// Запись журнала соединений прокси заглушки: одно принятое соединение.
+    public struct ProxyConnection: Decodable, Sendable, Equatable {
+        /// `http` либо `socks5`.
+        public var proxy: String
+        /// Порт клиента принятого соединения.
+        public var clientPort: UInt16
+        /// Предъявленные имя и пароль; `nil`, если не предъявлены.
+        public var username: String?
+        public var password: String?
+        /// Цель, как её назвал клиент: имя узла либо адрес.
+        public var target: String?
+        /// `name`, `ipv4` либо `ipv6`.
+        public var targetKind: String?
+        public var targetPort: UInt16?
+        /// Локальный порт исходящего соединения заглушки к цели; `nil`, если его не было.
+        public var outgoingPort: UInt16?
+        /// `connected`, `refused` (учётные данные не приняты), `unreachable`, `silent`,
+        /// `closed` (соединение закрыто после заданного ответа).
+        public var outcome: String
+        /// Заголовок запроса HTTP-прокси, как он получен; у SOCKS5 его нет.
+        public var requestHead: String?
+    }
+
     public struct MissingProduct: Error {}
 
     public let directory: TemporaryDirectory
@@ -60,6 +83,31 @@ public struct FakeWireproxyInstallation: Sendable {
         let url = directory.url.appendingPathComponent("fake-wireproxy.journal.jsonl")
         guard let data = try? Data(contentsOf: url) else { return [] }
         return try data.split(separator: 0x0A).map { try JSONDecoder().decode(JournalEntry.self, from: Data($0)) }
+    }
+
+    /// Журнал соединений прокси заглушки.
+    public func connections() throws -> [ProxyConnection] {
+        let url = directory.url.appendingPathComponent("fake-wireproxy.connections.jsonl")
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        return try data.split(separator: 0x0A).map { try JSONDecoder().decode(ProxyConnection.self, from: Data($0)) }
+    }
+
+    /// Порты клиентов, закрывших соединение с молчащим прокси.
+    public func closedClientPorts() -> [UInt16] {
+        let url = directory.url.appendingPathComponent("fake-wireproxy.closures.txt")
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
+        return text.split(separator: "\n").compactMap { UInt16($0) }
+    }
+
+    /// Ждёт, пока в журнале соединений не появится `count` записей.
+    public func waitForConnections(count: Int, timeout: TimeInterval = 5) throws -> [ProxyConnection] {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let entries = try connections()
+            if entries.count >= count { return entries }
+            usleep(5000)
+        }
+        return try connections()
     }
 
     /// Ждёт, пока в журнале не появится `count` записей.

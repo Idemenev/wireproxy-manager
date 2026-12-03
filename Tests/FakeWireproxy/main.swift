@@ -30,6 +30,31 @@ struct Control: Decodable {
         var execArguments: [String]?
         /// Адрес простого HTTP-прокси, например `127.0.0.1:18088`.
         var httpProxy: String?
+        /// Прокси для проверки соединения (TR-008, SC-014).
+        var proxies: [Proxy]?
+    }
+
+    struct Proxy: Decodable {
+        /// `http` либо `socks5`.
+        var kind: String
+        /// Loopback-адрес, например `127.0.0.1:18088`.
+        var address: String
+        /// Имя и пароль, которых прокси требует; без них доступ открыт.
+        var username: String?
+        var password: String?
+        /// Принимает соединение и молчит.
+        var silent: Bool?
+        /// Порт закрыт: прокси не слушает.
+        var closed: Bool?
+        /// Узел, с которым прокси соединяется вместо названной цели: имя «разрешает»
+        /// сам прокси. Названная цель и её порт остаются в журнале.
+        var forwardTo: String?
+        /// Ответ на запрос соединения с целью вместо обычного ответа об успехе:
+        /// части уходят по одной, с паузой между ними. Для `http` — текст,
+        /// для `socks5` — байты шестнадцатеричной записью.
+        var replyParts: [String]?
+        /// После заданного ответа закрыть соединение, не соединяясь с целью.
+        var closeAfterReply: Bool?
     }
 
     struct Check: Decodable {
@@ -180,20 +205,156 @@ func splitHostPort(_ text: String, defaultPort: String) -> (host: String, port: 
     return (String(text[..<colon]), String(text[text.index(after: colon)...]))
 }
 
-func serveProxyClient(_ client: Int32) {
+/// Запись журнала соединений прокси: одно принятое соединение.
+struct ConnectionEntry: Encodable {
+    var proxy: String
+    var clientPort: UInt16
+    var username: String?
+    var password: String?
+    var target: String?
+    var targetKind: String?
+    var targetPort: UInt16?
+    var outgoingPort: UInt16?
+    var outcome: String
+    /// Заголовок запроса HTTP-прокси, как он получен.
+    var requestHead: String?
+}
+
+/// Пауза между частями заданного ответа: части приходят клиенту отдельными чтениями.
+let replyPause: UInt32 = 150_000
+
+/// Отправляет заданный ответ частями; сегменты не склеиваются.
+func sendParts(_ parts: [Data], to client: Int32) {
+    var enabled: Int32 = 1
+    setsockopt(client, IPPROTO_TCP, TCP_NODELAY, &enabled, socklen_t(MemoryLayout<Int32>.size))
+    for (index, part) in parts.enumerated() {
+        if index > 0 { usleep(replyPause) }
+        writeAll(client, part)
+    }
+}
+
+/// Байты из шестнадцатеричной записи.
+func bytes(hex: String) -> Data {
+    var data = Data()
+    var index = hex.startIndex
+    while let next = hex.index(index, offsetBy: 2, limitedBy: hex.endIndex), let byte = UInt8(hex[index..<next], radix: 16) {
+        data.append(byte)
+        index = next
+    }
+    return data
+}
+
+let connectionsURL = directory.appendingPathComponent("fake-wireproxy.connections.jsonl")
+let connectionsLock = NSLock()
+
+func record(_ entry: ConnectionEntry) {
+    guard var line = try? JSONEncoder().encode(entry) else { return }
+    line.append(0x0A)
+    connectionsLock.withLock {
+        let descriptor = open(connectionsURL.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { return }
+        writeAll(descriptor, line)
+        close(descriptor)
+    }
+}
+
+let closuresURL = directory.appendingPathComponent("fake-wireproxy.closures.txt")
+
+/// Клиент закрыл соединение с молчащим прокси: порт клиента — отдельной строкой.
+func recordClosure(_ clientPort: UInt16) {
+    connectionsLock.withLock {
+        let descriptor = open(closuresURL.path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { return }
+        writeAll(descriptor, Data("\(clientPort)\n".utf8))
+        close(descriptor)
+    }
+}
+
+/// Порт сокета: свой либо другой стороны.
+func port(of descriptor: Int32, peer: Bool) -> UInt16 {
+    var storage = sockaddr_storage()
+    var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
+    let found = withUnsafeMutablePointer(to: &storage) { pointer in
+        pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            (peer ? getpeername(descriptor, $0, &length) : getsockname(descriptor, $0, &length)) == 0
+        }
+    }
+    guard found else { return 0 }
+    let family = storage.ss_family
+    return withUnsafePointer(to: &storage) { pointer in
+        if family == sa_family_t(AF_INET6) {
+            return pointer.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { UInt16(bigEndian: $0.pointee.sin6_port) }
+        }
+        return pointer.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { UInt16(bigEndian: $0.pointee.sin_port) }
+    }
+}
+
+/// Чем клиент назвал цель: именем узла либо адресом.
+func targetKind(_ host: String) -> String {
+    var buffer = in6_addr()
+    if host.contains(":"), inet_pton(AF_INET6, host, &buffer) == 1 { return "ipv6" }
+    var address = in_addr()
+    return inet_pton(AF_INET, host, &address) == 1 ? "ipv4" : "name"
+}
+
+/// Пересылает байты в обе стороны до закрытия.
+func relay(_ client: Int32, _ upstream: Int32) {
+    let back = Thread { pump(from: upstream, to: client) }
+    back.start()
+    pump(from: client, to: upstream)
+    while !back.isFinished { usleep(1000) }
+}
+
+func serveProxyClient(_ client: Int32, _ proxy: Control.Proxy? = nil) {
     defer { close(client) }
+    var entry = ConnectionEntry(proxy: "http", clientPort: port(of: client, peer: true), outcome: "refused")
+    var recorded = proxy == nil
+    defer { if !recorded { record(entry) } }
     guard let request = readHead(client) else { return }
+    entry.requestHead = request.head
     var lines = request.head.components(separatedBy: "\r\n")
     let parts = lines[0].split(separator: " ").map(String.init)
     guard parts.count == 3 else { return }
     let refuse = { writeAll(client, Data("HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n".utf8)) }
 
+    // Предъявленные имя и пароль: заголовок `Proxy-Authorization: Basic …`.
+    let prefix = "proxy-authorization: basic "
+    if let header = lines.first(where: { $0.lowercased().hasPrefix(prefix) }),
+        let decoded = Data(base64Encoded: String(header.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)),
+        let separator = decoded.firstIndex(of: UInt8(ascii: ":"))
+    {
+        entry.username = String(decoding: decoded[..<separator], as: UTF8.self)
+        entry.password = String(decoding: decoded[decoded.index(after: separator)...], as: UTF8.self)
+    }
+    if let required = proxy?.username, entry.username != required || entry.password != proxy?.password {
+        let challenge = "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"fake-wireproxy\"\r\n"
+        writeAll(client, Data((challenge + "Content-Length: 0\r\nConnection: close\r\n\r\n").utf8))
+        return
+    }
+
     let upstream: Int32
     if parts[0] == "CONNECT" {
         let target = splitHostPort(parts[1], defaultPort: "443")
-        guard let connected = connectTCP(host: target.host, port: target.port) else { return refuse() }
+        entry.target = target.host
+        entry.targetKind = targetKind(target.host)
+        entry.targetPort = UInt16(target.port)
+        if proxy?.closeAfterReply == true {
+            entry.outcome = "closed"
+            return sendParts((proxy?.replyParts ?? []).map { Data($0.utf8) }, to: client)
+        }
+        entry.outcome = "unreachable"
+        guard let connected = connectTCP(host: proxy?.forwardTo ?? target.host, port: target.port) else { return refuse() }
+        entry.outgoingPort = port(of: connected, peer: false)
+        entry.outcome = "connected"
+        // Запись о туннеле делается сразу: тест видит её, не дожидаясь закрытия соединения.
+        if !recorded { record(entry) }
+        recorded = true
         upstream = connected
-        writeAll(client, Data("HTTP/1.1 200 Connection established\r\n\r\n".utf8))
+        if let parts = proxy?.replyParts {
+            sendParts(parts.map { Data($0.utf8) }, to: client)
+        } else {
+            writeAll(client, Data("HTTP/1.1 200 Connection established\r\n\r\n".utf8))
+        }
         writeAll(upstream, request.rest)
     } else {
         guard let url = URLComponents(string: parts[1]), url.scheme == "http", let host = url.host else { return refuse() }
@@ -207,13 +368,118 @@ func serveProxyClient(_ client: Int32) {
         writeAll(upstream, request.rest)
     }
     defer { close(upstream) }
-    let back = Thread { pump(from: upstream, to: client) }
-    back.start()
-    pump(from: client, to: upstream)
-    while !back.isFinished { usleep(1000) }
+    relay(client, upstream)
+}
+
+/// Читает ровно `count` байт.
+func readExactly(_ descriptor: Int32, _ count: Int) -> [UInt8]? {
+    var bytes = [UInt8](repeating: 0, count: count)
+    var offset = 0
+    while offset < count {
+        let received = bytes.withUnsafeMutableBytes { read(descriptor, $0.baseAddress! + offset, count - offset) }
+        if received <= 0 { return nil }
+        offset += received
+    }
+    return bytes
+}
+
+/// SOCKS5 (RFC 1928) с проверкой имени и пароля (RFC 1929).
+func serveSocksClient(_ client: Int32, _ proxy: Control.Proxy) {
+    defer { close(client) }
+    var entry = ConnectionEntry(proxy: "socks5", clientPort: port(of: client, peer: true), outcome: "refused")
+    var recorded = false
+    defer { if !recorded { record(entry) } }
+    func reply(_ bytes: [UInt8]) { writeAll(client, Data(bytes)) }
+
+    guard let greeting = readExactly(client, 2), greeting[0] == 5, let methods = readExactly(client, Int(greeting[1])) else { return }
+    if let required = proxy.username {
+        guard methods.contains(2) else { return reply([5, 0xFF]) }
+        reply([5, 2])
+        guard let head = readExactly(client, 2), let name = readExactly(client, Int(head[1])),
+            let length = readExactly(client, 1), let password = readExactly(client, Int(length[0]))
+        else { return }
+        entry.username = String(decoding: name, as: UTF8.self)
+        entry.password = String(decoding: password, as: UTF8.self)
+        guard entry.username == required, entry.password == proxy.password else { return reply([1, 1]) }
+        reply([1, 0])
+    } else {
+        guard methods.contains(0) else { return reply([5, 0xFF]) }
+        reply([5, 0])
+    }
+
+    guard let request = readExactly(client, 4), request[0] == 5, request[1] == 1 else { return }
+    let host: String
+    switch request[3] {
+    case 1:
+        guard let bytes = readExactly(client, 4) else { return }
+        host = bytes.map(String.init).joined(separator: ".")
+        entry.targetKind = "ipv4"
+    case 3:
+        guard let length = readExactly(client, 1), let bytes = readExactly(client, Int(length[0])) else { return }
+        host = String(decoding: bytes, as: UTF8.self)
+        entry.targetKind = "name"
+    case 4:
+        guard let bytes = readExactly(client, 16) else { return }
+        var address = in6_addr()
+        withUnsafeMutableBytes(of: &address) { $0.copyBytes(from: bytes) }
+        var text = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+        inet_ntop(AF_INET6, &address, &text, socklen_t(text.count))
+        host = text.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+        entry.targetKind = "ipv6"
+    default:
+        return
+    }
+    guard let portBytes = readExactly(client, 2) else { return }
+    let targetPort = UInt16(portBytes[0]) << 8 | UInt16(portBytes[1])
+    entry.target = host
+    entry.targetPort = targetPort
+    if proxy.closeAfterReply == true {
+        entry.outcome = "closed"
+        return sendParts((proxy.replyParts ?? []).map(bytes(hex:)), to: client)
+    }
+    entry.outcome = "unreachable"
+    guard let upstream = connectTCP(host: proxy.forwardTo ?? host, port: String(targetPort)) else { return reply([5, 5, 0, 1, 0, 0, 0, 0, 0, 0]) }
+    defer { close(upstream) }
+    entry.outgoingPort = port(of: upstream, peer: false)
+    entry.outcome = "connected"
+    record(entry)
+    recorded = true
+    if let parts = proxy.replyParts {
+        sendParts(parts.map(bytes(hex:)), to: client)
+    } else {
+        reply([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])
+    }
+    relay(client, upstream)
+}
+
+/// Прокси для проверки соединения: требует имя и пароль, молчит либо закрыт — по указанию теста.
+func startProxy(_ proxy: Control.Proxy) {
+    if proxy.closed == true { return }
+    startListener(on: proxy.address) { client in
+        if proxy.silent == true {
+            // Соединение принято и остаётся открытым без единого байта в ответ.
+            let clientPort = port(of: client, peer: true)
+            record(ConnectionEntry(proxy: proxy.kind, clientPort: clientPort, outcome: "silent"))
+            // Когда клиент закрывает соединение, это записывается отдельно: тест
+            // видит фактическое закрытие, а не только запрос отмены.
+            // Прерванное сигналом чтение повторяется: это не закрытие. Закрытие —
+            // конец потока либо сброс соединения клиентом; иная ошибка им не считается.
+            var byte: UInt8 = 0
+            var count = read(client, &byte, 1)
+            while count > 0 || (count < 0 && errno == EINTR) { count = read(client, &byte, 1) }
+            if count == 0 || errno == ECONNRESET { recordClosure(clientPort) }
+            close(client)
+            return
+        }
+        if proxy.kind == "socks5" { serveSocksClient(client, proxy) } else { serveProxyClient(client, proxy) }
+    }
 }
 
 func startHTTPProxy(on address: String) {
+    startListener(on: address) { serveProxyClient($0) }
+}
+
+func startListener(on address: String, _ serve: @escaping @Sendable (Int32) -> Void) {
     let target = splitHostPort(address, defaultPort: "0")
     var hints = addrinfo()
     hints.ai_socktype = SOCK_STREAM
@@ -233,7 +499,7 @@ func startHTTPProxy(on address: String) {
         while true {
             let client = accept(listener, nil, nil)
             if client < 0 { continue }
-            Thread { serveProxyClient(client) }.start()
+            Thread { serve(client) }.start()
         }
     }.start()
 }
@@ -332,6 +598,9 @@ if let path = run?.execPath {
 
 if let address = run?.httpProxy {
     startHTTPProxy(on: address)
+}
+for proxy in run?.proxies ?? [] {
+    startProxy(proxy)
 }
 
 if let delay = run?.exitAfterMilliseconds {

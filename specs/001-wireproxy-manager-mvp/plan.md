@@ -329,10 +329,12 @@ App/
 Scripts/
 ├── make-app.sh                    # Сборка .app из результата swift build
 ├── measure.sh                     # Контрольные измерения по режимам и профилям (R-17)
-├── watch-network.sh               # Учёт обмена приложения по интерфейсам (R-12)
-├── check-loss-detection.sh        # Предел автоматического обнаружения потери соединения (SC-004)
-├── soak.sh                        # Продолжительный прогон под нагрузкой (R-25)
-└── check-manager-records.sh       # Сверка записей приложения с каталогом сообщений и проверка аргументов процесса
+├── watch-network.sh               # Учёт обмена приложения по интерфейсам: три сборщика nettop с монотонными отметками, вердикт wpm-measure (R-12, T109, T111)
+├── check-loss-detection.sh        # Предел автоматического обнаружения потери соединения, 66 с (SC-004, R-12, T112)
+├── check-manual-result.sh         # Срок показа результата ручной проверки, 6 с (SC-004, FR-068, R-12, T112)
+├── measure-common.sh              # Общие части двух замеров срока: нажатие Check Now, приостановка через wpm-measure suspend, интервалы подготовки, команда восстановления, сохранение незачтённого замера
+├── soak.sh                        # Продолжительный прогон под нагрузкой (R-25); создаётся в T151
+└── check-manager-records.sh       # Сверка записей приложения с каталогом сообщений и проверка аргументов процесса; создаётся в T132
 Sources/
 ├── WireproxyCore/                 # Логика без обращений к системе
 │   ├── Config/                    # Разбор подмножества, проверка адресов, канонический снимок, служебные имена окружения
@@ -347,26 +349,33 @@ Sources/
 │   ├── ProcessControl/            # Foundation.Process, предварительная проверка, сигналы по audit token, запись экземпляра
 │   ├── ProcessInspection/         # Audit token, окружение, путь, время старта, rusage
 │   ├── ConfigFiles/               # Чтение по дескриптору, fstat, ACL
-│   ├── Probe/                     # URLSession с ProxyConfiguration
+│   ├── Probe/                     # TunnelProbe, ProxyHandshake, ProxyReplies: клиент HTTP CONNECT и SOCKS5 поверх NWConnection, системный TLS; SystemConnectivityProbe — проба приложения с системной проверкой сертификата и сроком 5 с
 │   ├── ProcessOutput/             # Пара датаграммных сокетов, чтение по событию
-│   ├── LogStorage/                # Сегменты на диске
+│   ├── LogStorage/                # Сегменты на диске (US3)
 │   ├── Settings/                  # UserDefaults
 │   └── SingleInstance/            # Блокировка файла
 ├── WireproxyManagerApp/           # Исполняемая цель: композиция и интерфейс
+│   ├── main.swift
 │   ├── AppDelegate.swift
+│   ├── Composition.swift          # Сборка объектов; связь супервизора с планировщиком проверок
+│   ├── WakeObserver.swift         # Пробуждение системы → планировщик (FR-029)
 │   ├── StatusItem/                # NSStatusItem, NSMenu, NSMenuDelegate
-│   ├── LogWindow/                 # SwiftUI
+│   ├── LogWindow/                 # SwiftUI (US3)
 │   └── SettingsWindow/            # SwiftUI
-├── wpm-measure/                   # Измерения (R-17), замер готовности, наблюдение за файлами и памятью (R-19)
+├── wpm-measure/                   # Измерения (R-17), замер готовности, наблюдение за файлами и памятью (R-19); инструменты R-12:
+│                                  #   icon, observe — значок и строки меню через средства доступности, монотонные наблюдения, общий бюджет (IconWatch, IconSearch, ResultWatch, ResultVerdict);
+│                                  #   suspend, keeper — приостановка wireproxy по записи экземпляра и audit token со сторожем возобновления (Suspension, InstanceAccess, ProcessWatch, EventLoop);
+│                                  #   network-verdict, stamp, identity, clock — вердикт по nettop и отметки (NetworkVerdict, Observation)
 └── wpm-config-check/              # Проверка конфигурации без вывода её содержимого; ожидаемый перечень сокетов (R-03)
 Tests/
 ├── WireproxyCoreTests/            # Модульные тесты логики
 ├── WireproxySystemTests/          # Интеграционные тесты адаптеров
 ├── AcceptanceTests/               # Приёмочные сценарии TR-005 — TR-008; обход состояния и тест повторения (R-19)
-├── MeasurementTests/              # Замеры внутри тестов: меню, окно логов, очередь сокета (R-13, R-17)
+├── MeasurementTests/              # Замеры внутри тестов: меню, окно логов, очередь сокета (R-13, R-17); тесты инструментов R-12 и скриптов замеров на заглушках
 ├── SourceRulesTests/              # Проверка исходников: сеть и запись на диск (R-19)
 ├── FakeWireproxy/                 # Заглушка: записи по частям, ошибки записи, прокси HTTP и SOCKS5, известная нагрузка, exec
-├── ProbeStubs/                    # Заглушка целевого сервера с тестовым сертификатом; журналы соединений (R-12)
+├── ProbeStubs/                    # TargetServer, TestCertificate: заглушка целевого сервера с тестовым сертификатом; журналы соединений (R-12)
+├── TestSupport/                   # Общие средства тестов: подставные часы и проба, установка FakeWireproxy, временные каталоги, порты loopback
 ├── CrashHarness/                  # Шаги запуска с аварийным завершением на заданном этапе
 └── Fixtures/                      # Тестовые конфигурации с искусственными секретами
 ```

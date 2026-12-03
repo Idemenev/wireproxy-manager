@@ -13,8 +13,14 @@ package final class Composition {
     private var supervisor: Supervisor?
     private var settingsStore: (any SettingsStore)?
     private var settingsWindow: SettingsWindowController?
+    /// Планировщик проверок соединения (R-12).
+    private var scheduler: CheckScheduler?
+    private var wakeObserver: WakeObserver?
     /// Последнее состояние, опубликованное супервизором.
     private var status = SupervisorStatus(process: .stopped, notice: nil, isPreparingRestart: false, managed: nil)
+    /// Состояния соединения, опубликованные планировщиком, и период работы
+    /// процесса по последнему состоянию супервизора: показан снимок только этого периода.
+    private var connectivity = ShownConnectivity()
     /// Выход запрошен командой Quit, а не системой (R-21).
     private var quitRequestedByUser = false
 
@@ -72,26 +78,42 @@ package final class Composition {
         alert.runModal()
     }
 
-    /// Собирает историю 1: настройки, супервизор, значок с меню, восстановление управления.
+    /// Собирает истории 1 и 2: настройки, супервизор, планировщик проверок
+    /// соединения, значок с меню, восстановление управления.
     /// Каталог приложения и хранилище настроек передаются параметрами: тест
     /// обхода состояния (R-19) собирает ту же композицию во временном каталоге.
     package func assemble(directory: AppDirectory, store: any SettingsStore) {
         settingsStore = store
-        // До истории 3 хранилища логов нет: записи приложения отбрасываются.
+        // До истории 3 хранилища логов нет: записи приложения, включая записи
+        // о неудачных проверках соединения (FR-052), отбрасываются.
+        let logStore = DiscardingLogStore()
+        // Проверка соединения — только через прокси работающего процесса, с системной проверкой сертификата.
+        let scheduler = CheckScheduler(
+            probe: SystemConnectivityProbe.make(), clock: SystemClock(), logStore: logStore, checkURL: Settings.load(from: store).checkURL,
+            onChange: { [weak self] connectivity in
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self?.connectivityChanged(connectivity) }
+                }
+            })
+        self.scheduler = scheduler
         let supervisor = SystemSupervisor.make(
-            directory: directory, settings: store, logStore: DiscardingLogStore(),
+            directory: directory, settings: store, logStore: logStore,
             onChange: { [weak self] status in
+                // Планировщик узнаёт о состоянии сразу, из исполнителя супервизора; применяет — в своём.
+                let period = scheduler.supervisorStatusPublished(status)
                 // Супервизор публикует состояние из своего исполнителя; интерфейс — в главном потоке.
                 DispatchQueue.main.async {
-                    MainActor.assumeIsolated { self?.statusChanged(status) }
+                    MainActor.assumeIsolated { self?.statusChanged(status, in: period) }
                 }
             })
         self.supervisor = supervisor
         statusItem = StatusItemController(
             actions: .init(
                 start: { Task { _ = await supervisor.start() } }, stop: { Task { _ = await supervisor.stop() } },
-                restart: { Task { _ = await supervisor.restart() } }, settings: { [weak self] in self?.showSettings() },
-                quit: { [weak self] in self?.quit() }))
+                restart: { Task { _ = await supervisor.restart() } }, checkNow: { Task { _ = await scheduler.checkNow() } },
+                settings: { [weak self] in self?.showSettings() }, quit: { [weak self] in self?.quit() }))
+        // Выход из сна: прежний результат устарел, проверка — через 5 секунд (FR-029).
+        wakeObserver = WakeObserver { Task { await scheduler.systemDidWake() } }
         refreshMenu()
         #if WPM_TEST_BUILD
         installTestBuildAids(directory: directory, supervisor: supervisor)
@@ -112,18 +134,29 @@ package final class Composition {
         return UserDefaultsSettingsStore()
     }
 
-    private func statusChanged(_ status: SupervisorStatus) {
+    private func statusChanged(_ status: SupervisorStatus, in period: RunningPeriod) {
         self.status = status
+        // Состояния соединения прежнего периода работы больше не хранятся и не показываются.
+        connectivity.statusChanged(in: period)
+        refreshMenu()
+    }
+
+    private func connectivityChanged(_ snapshot: ConnectivitySnapshot) {
+        connectivity.snapshotChanged(snapshot)
         refreshMenu()
     }
 
     /// Передаёт состояние в меню и значок.
     private func refreshMenu() {
         let settings = settingsStore.map(Settings.load(from:))
-        let model = MenuModel(status: status, hasPaths: settings?.binaryPath != nil && settings?.configPath != nil)
+        let model = MenuModel(
+            status: status, hasPaths: settings?.binaryPath != nil && settings?.configPath != nil, connectivity: connectivity.snapshot)
         statusItem?.apply(model)
         #if WPM_TEST_BUILD
-        print("Status: \(model.statusLine)" + (model.noticeLine.map { " | \($0)" } ?? "") + (model.hintLine.map { " | \($0)" } ?? ""))
+        let connection = model.proxyLines.map { $0.text + ($0.detail.map { " (\($0))" } ?? "") }.joined(separator: "; ")
+        print(
+            "Status: \(model.statusLine)" + (model.noticeLine.map { " | \($0)" } ?? "") + (model.hintLine.map { " | \($0)" } ?? "")
+                + " | \(connection) | icon: \(model.icon.accessibilityDescription)")
         fflush(stdout)
         #endif
     }
@@ -132,9 +165,17 @@ package final class Composition {
         guard let settingsStore else { return }
         if settingsWindow == nil {
             // Изменение путей не влияет на работающий процесс; меняется только доступность Start.
-            settingsWindow = SettingsWindowController(store: settingsStore) { [weak self] in self?.refreshMenu() }
+            // Изменение адреса проверки заменяет метку поколения и начинает проверку (FR-043).
+            settingsWindow = SettingsWindowController(store: settingsStore) { [weak self] in self?.settingsChanged() }
         }
         settingsWindow?.show()
+    }
+
+    private func settingsChanged() {
+        refreshMenu()
+        guard let settingsStore, let scheduler else { return }
+        let checkURL = Settings.load(from: settingsStore).checkURL
+        Task { await scheduler.checkURLChanged(checkURL) }
     }
 
     // MARK: - Завершение приложения (R-21)
