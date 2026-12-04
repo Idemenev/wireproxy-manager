@@ -17,6 +17,8 @@ package final class Composition {
     private var logStore: SegmentedLogStore?
     private var logFeed: LogFeed?
     private var logWindow: LogWindowController?
+    /// Показатели процесса: собираются только при открытом меню (FR-030, FR-031).
+    private var metrics: MetricsSession?
     /// Планировщик проверок соединения (R-12).
     private var scheduler: CheckScheduler?
     private var wakeObserver: WakeObserver?
@@ -126,7 +128,18 @@ package final class Composition {
                 start: { Task { _ = await supervisor.start() } }, stop: { Task { _ = await supervisor.stop() } },
                 restart: { Task { _ = await supervisor.restart() } }, checkNow: { Task { _ = await scheduler.checkNow() } },
                 viewLogs: { [weak self] in self?.showLogs() }, settings: { [weak self] in self?.showSettings() },
-                quit: { [weak self] in self?.quit() }))
+                quit: { [weak self] in self?.quit() },
+                menuOpened: { [weak self] in
+                    guard let self else { return }
+                    self.metrics?.menuOpened(self.status)
+                },
+                menuClosed: { [weak self] in self?.metrics?.menuClosed() }))
+        // Показатели процесса: таймер в очереди часов, обработка — в главном потоке
+        // в общих режимах цикла событий, чтобы обновления шли при открытом меню (R-13).
+        metrics = MetricsSession(
+            reader: RusageReader(), inspector: SystemProcessInspector(), clock: SystemClock(),
+            deliver: { block in RunLoop.main.perform(inModes: [.common], block: block) },
+            onChange: { [weak self] _ in self?.refreshMenu() })
         // Выход из сна: прежний результат устарел, проверка — через 5 секунд (FR-029).
         wakeObserver = WakeObserver { Task { await scheduler.systemDidWake() } }
         refreshMenu()
@@ -153,6 +166,7 @@ package final class Composition {
         self.status = status
         // Состояния соединения прежнего периода работы больше не хранятся и не показываются.
         connectivity.statusChanged(in: period)
+        metrics?.statusChanged(status)
         refreshMenu()
         logWindow?.update(status)
     }
@@ -166,7 +180,8 @@ package final class Composition {
     private func refreshMenu() {
         let settings = settingsStore.map(Settings.load(from:))
         let model = MenuModel(
-            status: status, hasPaths: settings?.binaryPath != nil && settings?.configPath != nil, connectivity: connectivity.snapshot)
+            status: status, hasPaths: settings?.binaryPath != nil && settings?.configPath != nil, connectivity: connectivity.snapshot,
+            metrics: metrics?.snapshot)
         statusItem?.apply(model)
         #if WPM_TEST_BUILD
         let connection = model.proxyLines.map { $0.text + ($0.detail.map { " (\($0))" } ?? "") }.joined(separator: "; ")

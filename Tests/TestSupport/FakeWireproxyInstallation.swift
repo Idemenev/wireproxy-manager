@@ -1,4 +1,5 @@
 import Foundation
+import WireproxyCore
 
 /// Копия заглушки `FakeWireproxy` во временном каталоге теста: у каждого теста
 /// свой исполняемый файл, свой файл управления и свой журнал.
@@ -198,6 +199,17 @@ public struct FakeWireproxyInstallation: Sendable {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size && info.pbi_status != 5
+    }
+
+    /// Останавливает заглушку, запущенную тестом как `Process`. Сигнал
+    /// адресуется по audit token, зафиксированному сразу после запуска, тем же
+    /// способом, что у супервизора (R-08): ядро сверяет версию PID, поэтому
+    /// процесс, получивший тот же PID после завершения заглушки, сигнала не
+    /// получит. Без токена либо если экземпляра с этим токеном уже нет, сигнал
+    /// не отправляется и ожидания нет.
+    public static func stop(_ process: Process, token: ProcessToken?, sender: any SignalSender) {
+        guard let token, sender.send(.kill, to: token) == .delivered else { return }
+        process.waitUntilExit()
     }
 
     /// Завершает процесс заглушки и ждёт, пока он исчезнет.

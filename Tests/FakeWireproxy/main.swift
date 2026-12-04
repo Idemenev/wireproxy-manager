@@ -35,6 +35,10 @@ struct Control: Decodable {
         /// Записи в stderr по порядку, в отдельном потоке после запуска прокси (TR-005, SC-024, R-25).
         /// Итог вызовов записи — в `fake-wireproxy.writes.json`.
         var writes: [Write]?
+        /// Доля одного логического ядра, которую занимает заглушка: 0 — 1 (TR-004, R-18).
+        var cpuShare: Double?
+        /// Объём памяти, который заглушка выделяет, заполняет и удерживает, байт (R-17).
+        var holdBytes: Int?
     }
 
     /// Одна запись в stderr. Заглушка пишет её одним вызовом записи либо
@@ -284,6 +288,24 @@ func record(_ entry: ConnectionEntry) {
 
 let closuresURL = directory.appendingPathComponent("fake-wireproxy.closures.txt")
 let writesURL = directory.appendingPathComponent("fake-wireproxy.writes.json")
+
+/// Занимает долю `share` одного ядра: работа набирается до этой доли от
+/// времени, прошедшего с начала, а пересып короткого сна возмещается работой.
+func burn(share: Double) -> Never {
+    let start = DispatchTime.now().uptimeNanoseconds
+    var busy: UInt64 = 0
+    while true {
+        let now = DispatchTime.now().uptimeNanoseconds
+        if Double(busy) < Double(now - start) * share {
+            let slice = now
+            var spin: UInt64 = 0
+            while DispatchTime.now().uptimeNanoseconds - slice < 1_000_000 { spin &+= 1 }
+            busy += DispatchTime.now().uptimeNanoseconds - slice
+        } else {
+            usleep(1_000)
+        }
+    }
+}
 
 /// Итог записей в stderr: сколько вызовов записи сделано, сколько завершилось
 /// ошибкой, код первой ошибки и самый долгий вызов — ждала ли запись.
@@ -710,6 +732,15 @@ for proxy in run?.proxies ?? [] {
 }
 if let writes = run?.writes {
     Thread.detachNewThread { performWrites(writes) }
+}
+// Память заполняется, чтобы страницы вошли в physical footprint, и удерживается до конца.
+nonisolated(unsafe) var heldMemory: UnsafeMutableRawPointer?
+if let bytes = run?.holdBytes, bytes > 0 {
+    heldMemory = UnsafeMutableRawPointer.allocate(byteCount: bytes, alignment: 16)
+    memset(heldMemory, 0x5A, bytes)
+}
+if let share = run?.cpuShare, share > 0 {
+    Thread.detachNewThread { burn(share: min(share, 1)) }
 }
 
 if let delay = run?.exitAfterMilliseconds {

@@ -14,6 +14,21 @@ public struct MenuModel: Sendable, Equatable {
         }
     }
 
+    /// Строка показателей: значения с единицами рядом со значками и подпись для VoiceOver.
+    public struct MetricsLine: Sendable, Equatable {
+        public var cpu: String
+        public var memory: String
+        public var uptime: String
+        public var accessibilityLabel: String
+
+        public init(cpu: String, memory: String, uptime: String, accessibilityLabel: String) {
+            self.cpu = cpu
+            self.memory = memory
+            self.uptime = uptime
+            self.accessibilityLabel = accessibilityLabel
+        }
+    }
+
     /// Доступность команд по таблице «Доступность команд».
     public struct Commands: Sendable, Equatable {
         public var start = false
@@ -40,6 +55,8 @@ public struct MenuModel: Sendable, Equatable {
     public var hintLine: String?
     /// Строки прокси работающего процесса.
     public var proxyLines: [ProxyLine] = []
+    /// Строка показателей процесса; `nil` — строки нет (FR-032).
+    public var metricsLine: MetricsLine?
     public var commands: Commands
     public var icon: IconState
 
@@ -47,7 +64,8 @@ public struct MenuModel: Sendable, Equatable {
     /// `connectivity` — состояния соединения, опубликованные планировщиком;
     /// `timeZone` — пояс, в котором показано время последней проверки.
     public init(
-        status: SupervisorStatus, hasPaths: Bool, connectivity: ConnectivitySnapshot = ConnectivitySnapshot(), timeZone: TimeZone = .current
+        status: SupervisorStatus, hasPaths: Bool, connectivity: ConnectivitySnapshot = ConnectivitySnapshot(), timeZone: TimeZone = .current,
+        metrics: MetricsSnapshot? = nil
     ) {
         // Строки, значок и доступность Check Now — об одном и том же экземпляре (FR-023).
         let proxies = Self.proxies(of: status, in: connectivity)
@@ -56,6 +74,7 @@ public struct MenuModel: Sendable, Equatable {
         noticeLine = status.notice.map { MessageCatalogue.text(for: $0.message) }
         icon = IconState(process: status.process, proxies: proxies.map(\.state))
         proxyLines = proxies.isEmpty ? [ProxyLine(text: Self.notCheckedLine, detail: nil)] : proxies.map { Self.line(for: $0, timeZone) }
+        metricsLine = Self.metricsLine(status: status, metrics: metrics)
 
         var commands = Commands()
         // Во время подготовки перезапуска надпись остаётся `Running`, но команды недоступны (FR-011).
@@ -111,6 +130,34 @@ extension MenuModel {
         calendar.timeZone = timeZone
         let parts = calendar.dateComponents([.hour, .minute], from: date)
         return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+}
+
+extension MenuModel {
+    /// Значение, которого ещё нет: до первого замера после открытия меню.
+    public static let missingValue = "—"
+
+    /// Строка показателей: только у работающего процесса с подтверждённой
+    /// принадлежностью (FR-032); принадлежность потеряна — строки нет.
+    /// Значения — только актуальные значения этого экземпляра, иначе прочерки.
+    static func metricsLine(status: SupervisorStatus, metrics: MetricsSnapshot?) -> MetricsLine? {
+        guard status.process == .running, let managed = status.managed, managed.token != nil else { return nil }
+        let own = metrics.flatMap { $0.instance == managed.identity.launchMarker ? $0 : nil }
+        if own?.reading == .notOwned { return nil }
+        let current = own?.metrics
+        let cpu = current.map { String(format: "%.1f%%", $0.cpuPercent) } ?? missingValue
+        let memory = current.map { String(format: "%.1f MB", Double($0.physicalFootprint) / 1_048_576) } ?? missingValue
+        let uptime = current.map { duration($0.uptime) } ?? missingValue
+        return MetricsLine(cpu: cpu, memory: memory, uptime: uptime, accessibilityLabel: "CPU \(cpu), Memory \(memory), Uptime \(uptime)")
+    }
+
+    /// Время работы с точностью до секунды: `45s`, `12m 05s`, `1h 12m 05s`.
+    static func duration(_ interval: TimeInterval) -> String {
+        let total = Int(max(0, interval).rounded(.down))
+        let (hours, minutes, seconds) = (total / 3600, total / 60 % 60, total % 60)
+        if hours > 0 { return String(format: "%dh %02dm %02ds", hours, minutes, seconds) }
+        if minutes > 0 { return String(format: "%dm %02ds", minutes, seconds) }
+        return "\(seconds)s"
     }
 }
 

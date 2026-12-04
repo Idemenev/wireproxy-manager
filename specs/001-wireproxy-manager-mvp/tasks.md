@@ -451,31 +451,31 @@ T092 можно переходить к реализации. T092 привед�
 
 **Заглушка**
 
-- [ ] T134 [US4] Дополнить `Tests/FakeWireproxy/main.swift`: заданная доля одного логического ядра и удержание заданного объёма памяти (contracts/process-launch.md)
+- [X] T134 [US4] Дополнить `Tests/FakeWireproxy/main.swift`: заданная доля одного логического ядра и удержание заданного объёма памяти (contracts/process-launch.md)
 
 **Цикл: расчёт показателей**
 
-- [ ] T135 [P] [US4] Написать `Tests/WireproxyCoreTests/MetricsCalculatorTests.swift` (FR-030): data-model.md `ProcessMetrics.cpuPercent`, `ProcessMetrics.physicalFootprint`, `ProcessMetrics.uptime` — средняя загрузка за интервал, 100% — одно логическое ядро; пересчёт процессорного времени через коэффициенты времени системы; время работы от `startedAt`; значение относится к текущему интервалу измерения, а не к прошлому (US4-7)
-- [ ] T136 [US4] Реализовать `Sources/WireproxyCore/Metrics/ProcessMetrics.swift` и `Sources/WireproxyCore/Metrics/MetricsCalculator.swift` по data-model.md `ProcessMetrics.cpuPercent`, `ProcessMetrics.physicalFootprint`, `ProcessMetrics.uptime`
+- [X] T135 [P] [US4] Написать `Tests/WireproxyCoreTests/MetricsCalculatorTests.swift` (FR-030): data-model.md `ProcessMetrics.cpuPercent`, `ProcessMetrics.physicalFootprint`, `ProcessMetrics.uptime` — средняя загрузка за интервал, 100% — одно логическое ядро; пересчёт процессорного времени через коэффициенты времени системы; время работы от `startedAt`; значение относится к текущему интервалу измерения, а не к прошлому (US4-7)
+- [X] T136 [US4] Реализовать `Sources/WireproxyCore/Metrics/ProcessMetrics.swift` и `Sources/WireproxyCore/Metrics/MetricsCalculator.swift` по data-model.md `ProcessMetrics.cpuPercent`, `ProcessMetrics.physicalFootprint`, `ProcessMetrics.uptime`
 
 **Цикл: чтение показателей процесса (R-13)**
 
-- [ ] T137 [P] [US4] Написать `Tests/WireproxySystemTests/RusageReaderTests.swift` с заглушкой известной нагрузки: 0%, 50% и 100% ядра в пределах ±10 процентных пунктов; удержание 150 МБ в пределах 10% (R-17, R-18)
-- [ ] T138 [US4] Реализовать `Sources/WireproxySystem/ProcessInspection/RusageReader.swift`: процессорное время и physical footprint через `proc_pid_rusage` (R-13)
+- [X] T137 [P] [US4] Написать `Tests/WireproxySystemTests/RusageReaderTests.swift` с заглушкой известной нагрузки: 0%, 50% и 100% ядра в пределах ±10 процентных пунктов; удержание 150 МБ в пределах 10% (R-17, R-18)
+- [X] T138 [US4] Реализовать `Sources/WireproxySystem/ProcessInspection/RusageReader.swift`: процессорное время и physical footprint через `proc_pid_rusage` (R-13)
 
 **Цикл: сбор при открытом меню**
 
-- [ ] T139 [P] [US4] Написать `Tests/WireproxyCoreTests/MetricsSessionTests.swift` на подставных часах (FR-030 — FR-032, FR-046, SC-012): при открытии меню два замера с интервалом 1 секунда и первое значение не позже 2 секунд; далее каждые 5 секунд; при закрытии сбор прекращается; при повторном открытии прежние значения не показываются; для остановленного процесса и сбоя показателей нет. В той же задаче дополнить `Tests/WireproxyCoreTests/MenuModelTests.swift`: строка `CPU`, `Memory`, `Uptime` и её скрытие, когда процесс не работает
-- [ ] T140 [US4] Реализовать `Sources/WireproxyCore/Metrics/MetricsSession.swift`: сбор только при открытом меню, таймер в общих режимах цикла событий (R-13)
+- [X] T139 [P] [US4] Написать `Tests/WireproxyCoreTests/MetricsSessionTests.swift` на подставных часах (FR-030 — FR-032, FR-046, SC-012): при открытии меню два замера с интервалом 1 секунда и первое значение не позже 2 секунд; далее каждые 5 секунд; при закрытии сбор прекращается; при повторном открытии прежние значения не показываются; для остановленного процесса и сбоя показателей нет. В той же задаче дополнить `Tests/WireproxyCoreTests/MenuModelTests.swift`: строка `CPU`, `Memory`, `Uptime` и её скрытие, когда процесс не работает
+- [X] T140 [US4] Реализовать `Sources/WireproxyCore/Metrics/MetricsSession.swift`: сбор только при открытом меню, таймер в общих режимах цикла событий (R-13)
 
 **Сборка истории и повторная проверка меню**
 
-- [ ] T141 [US4] Дополнить `Sources/WireproxyCore/Presentation/MenuModel.swift` и `Sources/WireproxyManagerApp/StatusItem/MenuBuilder.swift` строкой `CPU`, `Memory`, `Uptime`; события открытия и закрытия меню из `NSMenuDelegate` в `Sources/WireproxyManagerApp/StatusItem/StatusItemController.swift`; строка скрыта, когда процесс не работает; подключить `RusageReader` в `Sources/WireproxyManagerApp/Composition.swift`. После сборки: короткий замер `Scripts/measure.sh quick` и прогон `StateInventoryTests`, дополненного открытием и закрытием меню; по одной строке результата в `specs/001-wireproxy-manager-mvp/measurements/interim.md`
-- [ ] T142 [US4] Дополнить `Tests/MeasurementTests/MenuTrackingTests.swift` значениями показателей: CPU, память и время работы заглушки с известной нагрузкой в пределах R-17 и R-18 (SC-009, SC-012). Запуск — **выполняет пользователь** в сеансе с экраном; результат записать в `specs/001-wireproxy-manager-mvp/measurements/early-checks.md`
+- [X] T141 [US4] Дополнить `Sources/WireproxyCore/Presentation/MenuModel.swift` и `Sources/WireproxyManagerApp/StatusItem/MenuBuilder.swift` строкой `CPU`, `Memory`, `Uptime`; события открытия и закрытия меню из `NSMenuDelegate` в `Sources/WireproxyManagerApp/StatusItem/StatusItemController.swift`; строка скрыта, когда процесс не работает; подключить `RusageReader` в `Sources/WireproxyManagerApp/Composition.swift`. После сборки: короткий замер `Scripts/measure.sh quick` и прогон `StateInventoryTests`, дополненного открытием и закрытием меню; по одной строке результата в `specs/001-wireproxy-manager-mvp/measurements/interim.md`
+- [X] T142 [US4] Дополнить `Tests/MeasurementTests/MenuTrackingTests.swift` значениями показателей: CPU, память и время работы заглушки с известной нагрузкой в пределах R-17 и R-18 (SC-009, SC-012). Запуск — **выполняет пользователь** в сеансе с экраном; результат записать в `specs/001-wireproxy-manager-mvp/measurements/early-checks.md`. Выполнено отдельным тестом `Tests/MeasurementTests/MenuMetricsTests.swift`; `MenuTrackingTests` не менялся
 
 ### UI Verification for User Story 4
 
-- [ ] T143 [US4] Составить и выполнить ручные сценарии в `specs/001-wireproxy-manager-mvp/manual-tests/us4-metrics.md` — **выполняет пользователь**: показатели видны при открытом меню и обновляются (US4-1); после перезапуска время работы отсчитывается заново (US4-3); сравнение памяти и времени работы с системным монитором (SC-009); записать дату, версию сборки и результат
+- [X] T143 [US4] Составить и выполнить ручные сценарии в `specs/001-wireproxy-manager-mvp/manual-tests/us4-metrics.md` — **выполняет пользователь**: показатели видны при открытом меню и обновляются (US4-1); после перезапуска время работы отсчитывается заново (US4-3); сравнение памяти и времени работы с системным монитором (SC-009); записать дату, версию сборки и результат
 
 **Checkpoint**: все четыре истории работают
 
@@ -484,6 +484,10 @@ T092 можно переходить к реализации. T092 привед�
 ## Phase 7: Polish & Cross-Cutting Concerns
 
 **Purpose**: полные измерения, проверка отсутствия телеметрии, продолжительный прогон, приёмка и независимое ревью
+
+**Замечания, отложенные в Polish**:
+
+- Низкая контрастность информационных строк меню — замечание владельца проекта по итогам ручной приёмки US4 (T143, 2026-12-04); см. `specs/001-wireproxy-manager-mvp/manual-tests/us4-metrics.md`, «Замечания ручной приёмки».
 
 - [ ] T144 [P] Реализовать `Sources/wpm-measure/ReadyTimer.swift`: 10 запусков приложения, время от старта процесса до появления окна значка в списке окон системы (R-17); если окно так не видно, записать это и использовать запасной способ из R-17
 - [ ] T145 [P] Реализовать `Sources/wpm-measure/Watch.swift`: события файловой системы в каталоге приложения, домене настроек, каталогах кеша, временных файлов и сохранённого состояния; состав памяти через `heap` с заданным интервалом (R-19)
@@ -561,7 +565,7 @@ T092 можно переходить к реализации. T092 привед�
 | T135 | MetricsCalculatorTests | — | — | — | 3, 7 |
 | T137 | RusageReaderTests | — | — | — | 6 |
 | T139 | MetricsSessionTests | — | — | — | 1, 2, 4, 5 |
-| T142 | MenuTrackingTests | — | — | — | 1, 6 |
+| T142 | MenuMetricsTests | — | — | — | 1, 6 |
 | T143 | us4-metrics.md | — | — | — | 1, 3 |
 | T146 | LogWindowTimingTests | — | — | 1 | — |
 | T149 | SourceRulesTests | — | — | 29 | — |

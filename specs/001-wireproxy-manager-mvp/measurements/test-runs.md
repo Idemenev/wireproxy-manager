@@ -711,3 +711,45 @@ FR-055, SC-015 (утверждено владельцем 2026-12-04):
   `wpm-config-check` — код 0, 0 предупреждений. Бандл
   `build/WireproxyManager.app` не пересобирался: из него запущен работающий
   Manager пользователя; его пересборка — первый шаг ручной приёмки T133.
+
+История 4 (2026-12-04), перед первоначальным независимым ревью: полные
+прогоны Debug и Release — 856 тестов (наборы 223, 396, 14, 166, 57),
+853 выполнено, 3 пропущено (`staleTokenDoesNotReachAnotherProcessUnderTheSamePID`,
+`updatesArriveWhileTheStatusMenuIsOpen`, новый `metricsOfAKnownStubArriveWhileTheStatusMenuIsOpen`
+— только при `WPM_UI_TESTS=1`, запускает пользователь), 0 упало,
+0 предупреждений компилятора, код 0. Короткий замер T141 — в interim.md.
+
+Исправления после первоначального ревью US4 (2026-12-04): профильные прогоны
+Debug — `WireproxyCoreTests` (402), `RusageReaderTests`, `FakeWireproxyTests`
+(15), `SourceRulesTests` (14), `StateInventoryTests` (6), `MenuMetricsTests`
+(пропущен без `WPM_UI_TESTS=1`) — 0 упало, 0 предупреждений.
+`RusageReaderTests`: 99,8%, 50,0%, 0,0%; память — 1,014 от удерживаемой.
+Полные прогоны Debug и Release по указанию владельца не выполнялись.
+
+Исправления после целевого ревью US4 №2 (2026-12-04): профильные прогоны
+Debug — `WireproxyCoreTests` (406), `StubStopTests`, `RusageReaderTests`,
+`FakeWireproxyTests` (17), `SourceRulesTests` (14), `StateInventoryTests`
+(6), `MenuMetricsTests` (пропущен без `WPM_UI_TESTS=1`) — 0 упало,
+0 предупреждений; процессов заглушек после прогонов не осталось. Полные
+прогоны Debug и Release по указанию владельца не выполнялись.
+
+После третьего ревью US4 (2026-12-04), на окончательном коде истории 4:
+
+- профильный прогон Debug `RusageReaderTests|StubStopTests|MenuMetricsTests`
+  после ограничения срока жизни заглушек — 5 тестов прошли,
+  `MenuMetricsTests` пропущен без `WPM_UI_TESTS=1`; 0 предупреждений;
+- полные прогоны Debug (`swift test`) и Release (`swift test -c release`) —
+  868 тестов (наборы 225, 406, 14, 166, 57), 865 выполнено, 3 пропущено
+  (`staleTokenDoesNotReachAnotherProcessUnderTheSamePID`,
+  `updatesArriveWhileTheStatusMenuIsOpen`,
+  `metricsOfAKnownStubArriveWhileTheStatusMenuIsOpen` — два последних только
+  при `WPM_UI_TESTS=1`), 0 упало, 0 предупреждений компилятора, код 0.
+  Процессов заглушек после прогонов не осталось;
+- `Scripts/make-app.sh test` — `build/WireproxyManagerTest.app`, подпись
+  `flags=0x10002(adhoc,runtime)`, идентификатор
+  `local.wireproxy-manager.test`, комплект `build/early-check/`
+  (`FakeWireproxy`, `test-config.ini`); `swift build -c release` для
+  `wpm-measure` и `wpm-config-check` — 0 предупреждений. Бандл
+  `build/WireproxyManager.app` не пересобирался: из него запущен работающий
+  Manager пользователя; его пересборка — шаг подготовки ручной приёмки
+  (manual-tests/us4-metrics.md).

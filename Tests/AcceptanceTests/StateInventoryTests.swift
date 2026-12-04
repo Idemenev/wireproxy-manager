@@ -55,6 +55,8 @@ import WireproxySystem
         case logStorage
         /// «Буфер окна логов»: последние 500 записей; только при открытом окне.
         case logWindow
+        /// «Показатели процесса»: последний и предыдущий замер; только при открытом меню.
+        case metrics
     }
 
     /// Граница строки «Буфер чтения вывода процесса», байт.
@@ -69,7 +71,7 @@ import WireproxySystem
             "status": .processState,
             "quitRequestedByUser": .operation,
             "instanceLock": .component, "statusItem": .component, "settingsWindow": .component,
-            "logStore": .component, "logFeed": .component, "logWindow": .component,
+            "logStore": .component, "logFeed": .component, "logWindow": .component, "metrics": .component,
             "supervisor": .actor, "settingsStore": .settings,
             // Копия состояний соединения, опубликованных планировщиком: по ней строятся строки прокси.
             "connectivity": .connectivity, "scheduler": .actor, "wakeObserver": .component,
@@ -90,7 +92,13 @@ import WireproxySystem
         "MenuItems": [
             "menu": .interface, "status": .interface, "notice": .interface, "hint": .interface, "proxiesStart": .interface,
             "start": .interface, "stop": .interface, "restart": .interface, "checkNow": .interface, "viewLogs": .interface,
-            "settings": .interface, "quit": .interface,
+            "settings": .interface, "quit": .interface, "metricsStart": .interface, "metrics": .interface,
+        ],
+        // Показатели процесса (история 4): только при открытом меню.
+        "MetricsSession": [
+            "reader": .dependency, "inspector": .dependency, "clock": .dependency, "deliver": .dependency, "onChange": .dependency,
+            "isOpen": .operation, "target": .operation, "timer": .operation, "deadline": .operation,
+            "previous": .metrics, "snapshot": .metrics,
         ],
         // Логи (история 3): хранилище, новые записи для открытого окна, окно.
         "SegmentedLogStore": [
@@ -289,6 +297,13 @@ import WireproxySystem
             limit: 500),
         "LogFeed.isScheduled": .init(
             purpose: "обновление окна уже поставлено в главную очередь: второе не ставится", bound: "одно значение"),
+        "MetricsSession.isOpen": .init(purpose: "меню значка открыто: только тогда собираются показатели (FR-031)", bound: "одно значение"),
+        "MetricsSession.target": .init(
+            purpose: "PID, маркер и время старта экземпляра, показатели которого собираются",
+            bound: "одно значение; только при открытом меню"),
+        "MetricsSession.timer": .init(purpose: "таймер следующего замера", bound: "одно значение; только при открытом меню"),
+        "MetricsSession.deadline": .init(
+            purpose: "срок следующего замера: устаревшее срабатывание пропускается", bound: "одно значение; только при открытом меню"),
         "Composition.quitRequestedByUser": .init(
             purpose: "выход запрошен командой Quit, а не системой (R-21)",
             bound: "одно значение; выставляется и снимается при обработке одной команды Quit"),
@@ -407,7 +422,7 @@ import WireproxySystem
                 if let buffer = child as? UnsafeMutableRawBufferPointer, buffer.count > outputBufferLimit {
                     report.issues.append("'\(type).\(name)' holds \(buffer.count) bytes, the bound is \(outputBufferLimit)")
                 }
-            case .operation, .processState, .token, .connectivity, .schedule, .proxyParameters, .logStorage, .logWindow:
+            case .operation, .processState, .token, .connectivity, .schedule, .proxyParameters, .logStorage, .logWindow, .metrics:
                 if row == .operation, operationValues["\(type).\(name)"] == nil {
                     report.issues.append("operation value '\(type).\(name)' has no stated purpose and bound")
                 }
@@ -722,6 +737,22 @@ import WireproxySystem
         // Меню показывает то же состояние.
         let items = try #require(Mirror(reflecting: composition).descendant("statusItem", "some", "items", "some"))
         #expect(Self.stored("status", of: items, as: NSMenuItem.self)?.title == "Process: Running")
+
+        // Меню открыто: показатели собираются; закрыто — ни таймера, ни замеров (FR-030, FR-031).
+        let metrics: MetricsSession = try #require(Self.stored("metrics", of: composition))
+        let current: SupervisorStatus = try #require(Self.stored("status", of: composition))
+        metrics.menuOpened(current)
+        #expect(await stand.eventually { await MainActor.run { metrics.snapshot != nil } })
+        let menuOpen = Self.inspect(object: delegate, at: "menu opened")
+        #expect(menuOpen.present["composition.metrics.timer"] == true)
+        #expect(menuOpen.present["composition.metrics.snapshot"] == true)
+        #expect(menuOpen.present["composition.metrics.previous"] == true)
+        metrics.menuClosed()
+        let menuClosed = Self.inspect(object: delegate, at: "menu closed")
+        for value in ["timer", "deadline", "target", "previous", "snapshot"] {
+            #expect(menuClosed.present["composition.metrics.\(value)"] == false, "\(value)")
+        }
+        #expect(menuClosed.flags["composition.metrics.isOpen"] == false)
 
         // Проверки соединения. Прокси заглушки не слушает: стартовая проверка
         // неудачна, её результат запомнен, а в меню — `Checking…` (FR-027).

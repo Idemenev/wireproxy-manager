@@ -374,4 +374,60 @@ import WireproxyCore
 
         #expect(Self.model(Harness.status(.running, preparingRestart: true), shown).icon == .available)
     }
+
+    // MARK: - Строка показателей (FR-030, FR-032; contracts/ui.md)
+
+    static func metrics(cpu: Double, footprint: UInt64, uptime: TimeInterval, instance: String = MetricsSessionTests.marker) -> MetricsSnapshot {
+        MetricsSnapshot(instance: instance, reading: .values(ProcessMetrics(cpuPercent: cpu, physicalFootprint: footprint, uptime: uptime)))
+    }
+
+    @Test(arguments: [
+        (0.44, UInt64(24_222_105), 45.4, "0.4%", "23.1 MB", "45s"),
+        (99.96, 157_286_400, 725, "100.0%", "150.0 MB", "12m 05s"),
+        (182.3, 1_073_741_824, 4_325, "182.3%", "1024.0 MB", "1h 12m 05s"),
+        (0, 0, 93_784, "0.0%", "0.0 MB", "26h 03m 04s"),
+    ])
+    func theMetricsLineShowsValuesWithUnits(cpu: Double, footprint: UInt64, uptime: TimeInterval, cpuText: String, memory: String, time: String) throws {
+        let model = MenuModel(
+            status: MetricsSessionTests.status(), hasPaths: true, metrics: Self.metrics(cpu: cpu, footprint: footprint, uptime: uptime))
+        let line = try #require(model.metricsLine)
+        #expect([line.cpu, line.memory, line.uptime] == [cpuText, memory, time])
+        #expect(line.accessibilityLabel == "CPU \(cpuText), Memory \(memory), Uptime \(time)")
+    }
+
+    @Test func beforeTheFirstValueTheLineShowsDashes() throws {
+        // Значения нет либо оно от прежнего экземпляра.
+        for metrics in [nil, Self.metrics(cpu: 1, footprint: 1, uptime: 1, instance: "6F1B2C3D-0000-4000-8000-00000000E009")] {
+            let line = try #require(MenuModel(status: MetricsSessionTests.status(), hasPaths: true, metrics: metrics).metricsLine)
+            #expect([line.cpu, line.memory, line.uptime] == ["—", "—", "—"])
+            #expect(line.accessibilityLabel == "CPU —, Memory —, Uptime —")
+        }
+    }
+
+    /// Регрессия первоначального ревью US4, замечание 2: принадлежность потеряна — строки нет;
+    /// замер не удался — прочерки, а не прежние значения.
+    @Test func aLostOwnershipHidesTheLineAndAFailedReadingShowsDashes() throws {
+        let lost = MenuModel(
+            status: MetricsSessionTests.status(), hasPaths: true,
+            metrics: MetricsSnapshot(instance: MetricsSessionTests.marker, reading: .notOwned))
+        #expect(lost.metricsLine == nil)
+        let failed = try #require(
+            MenuModel(
+                status: MetricsSessionTests.status(), hasPaths: true,
+                metrics: MetricsSnapshot(instance: MetricsSessionTests.marker, reading: .unavailable)
+            ).metricsLine)
+        #expect([failed.cpu, failed.memory, failed.uptime] == ["—", "—", "—"])
+    }
+
+    @Test(arguments: [ProcessState.stopped, .starting, .stopping, .failed(.exitCode(1)), .failed(.launchError)])
+    func thereIsNoMetricsLineUnlessTheProcessRuns(process: ProcessState) {
+        let model = MenuModel(
+            status: MetricsSessionTests.status(process), hasPaths: true, metrics: Self.metrics(cpu: 1, footprint: 1, uptime: 1))
+        #expect(model.metricsLine == nil)
+    }
+
+    @Test func thereIsNoMetricsLineForAProcessWithoutConfirmedOwnership() {
+        let model = MenuModel(status: MetricsSessionTests.status(confirmed: false), hasPaths: true)
+        #expect(model.metricsLine == nil)
+    }
 }

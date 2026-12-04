@@ -1,8 +1,8 @@
 import AppKit
 
 /// Пункты меню значка (contracts/ui.md, «Меню»): состояние процесса, ошибка
-/// операции, строки прокси и команды Start, Stop, Restart, Check Now,
-/// View Logs, Settings…, Quit.
+/// операции, строки прокси, строка показателей процесса и команды Start,
+/// Stop, Restart, Check Now, View Logs, Settings…, Quit.
 @MainActor
 struct MenuItems {
     let menu: NSMenu
@@ -12,6 +12,9 @@ struct MenuItems {
     let hint: NSMenuItem
     /// Разделитель, после которого идут строки прокси.
     let proxiesStart: NSMenuItem
+    /// Разделитель перед строкой показателей и сама строка: только при работающем процессе.
+    let metricsStart: NSMenuItem
+    let metrics: NSMenuItem
     let start: NSMenuItem
     let stop: NSMenuItem
     let restart: NSMenuItem
@@ -44,14 +47,16 @@ enum MenuBuilder {
         }
 
         let items = MenuItems(
-            menu: menu, status: line(), notice: line(), hint: line(), proxiesStart: .separator(),
+            menu: menu, status: line(), notice: line(), hint: line(), proxiesStart: .separator(), metricsStart: .separator(),
+            metrics: line(),
             start: command("Start", start), stop: command("Stop", stop), restart: command("Restart", restart),
             checkNow: command("Check Now", checkNow), viewLogs: command("View Logs", viewLogs),
             settings: command("Settings…", settings, key: ","),
             quit: command("Quit", quit, key: "q"))
         // Строки прокси вставляются после `proxiesStart` при каждом обновлении меню.
         for item in [
-            items.status, items.notice, items.hint, items.proxiesStart, .separator(), items.start, items.stop, items.restart,
+            items.status, items.notice, items.hint, items.proxiesStart, items.metricsStart, items.metrics, .separator(), items.start,
+            items.stop, items.restart,
             items.checkNow, .separator(), items.viewLogs, items.settings, .separator(), items.quit,
         ] {
             menu.addItem(item)
