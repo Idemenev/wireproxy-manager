@@ -340,6 +340,14 @@ import WireproxySystem
         var flags: [String: Bool] = [:]
         /// Коллекции по путям: число элементов.
         var collections: [String: Int] = [:]
+        /// Числовые значения по путям — для теста повторения (T148): в сравнение
+        /// отчётов не входят, там значения времени и PID законно различаются.
+        var numbers: [String: Double] = [:]
+
+        static func == (left: Report, right: Report) -> Bool {
+            left.issues == right.issues && left.present == right.present && left.flags == right.flags
+                && left.collections == right.collections
+        }
 
         /// Без перечня сегментов хранилища логов: он отражает файлы на диске,
         /// которые растут записями лога, предусмотренными спецификацией (FR-033),
@@ -439,6 +447,25 @@ import WireproxySystem
         }
     }
 
+    /// Типы моментов времени: при постоянном темпе событий они растут линейно
+    /// с их числом, но счётчиками событий не являются (тест повторения).
+    static let timeTypes: Set<String> = ["ProcessStartTime", "MonotonicInstant", "Date", "Instant"]
+
+    /// Число из целого либо дробного значения; иначе `nil`.
+    static func numericValue(_ value: Any) -> Double? {
+        switch value {
+        case let number as Int: Double(number)
+        case let number as Int32: Double(number)
+        case let number as Int64: Double(number)
+        case let number as UInt: Double(number)
+        case let number as UInt16: Double(number)
+        case let number as UInt32: Double(number)
+        case let number as UInt64: Double(number)
+        case let number as Double: number
+        default: nil
+        }
+    }
+
     /// Обходит значение: коллекции учитываются с размерами, типы из описи — по описи.
     static func descend(_ value: Any, path: String, depth: Int, into report: inout Report) {
         guard let value = unwrapped(value) else { return }
@@ -449,6 +476,9 @@ import WireproxySystem
         }
         if handles.contains(where: type.hasPrefix) { return }
         if let flag = value as? Bool { report.flags[path] = flag }
+        // Моменты времени растут со временем, а не с числом событий: в поиск счётчиков они не идут.
+        if timeTypes.contains(type) { return }
+        if let number = numericValue(value) { report.numbers[path] = number }
         let mirror = Mirror(reflecting: value)
         if mirror.displayStyle == .class {
             // Объект с собственным состоянием должен быть описан.
@@ -556,7 +586,7 @@ import WireproxySystem
         #expect(atStarting.present["binding.token"] == false)
         // Процесс проверки завершён извне: запуск отклонён.
         let check = try #require(try stand.fake.waitForJournal(count: 1).first)
-        FakeWireproxyInstallation.terminate(pid: check.pid)
+        TestProcessSignals.system.terminate(try TestProcessSignals.system.token(check.pid))
         _ = await starting.value
         #expect(await stand.status.process == .stopped)
         let refused = await Self.inspect(supervisor, at: "refused Start")
@@ -596,9 +626,9 @@ import WireproxySystem
 
         // Сбой: процесс завершён сигналом без команды приложения.
         _ = await supervisor.start()
-        let pid = try #require(await stand.status.managed?.token?.pid)
+        let crashed = try #require(await stand.status.managed?.token)
         await Self.inspect(supervisor, at: "second Start")
-        kill(pid, SIGKILL)
+        #expect(TestProcessSignals.system.send(.kill, to: crashed) == .delivered)
         #expect(await stand.reaches(.failed(.signal(SIGKILL))))
         await Self.inspect(supervisor, at: "crash")
 
@@ -611,7 +641,7 @@ import WireproxySystem
         // Точка `Stopping`: процесс не реагирует на `SIGINT`, остановка ждёт.
         try stand.fake.writeControl(#"{"run": {"ignoreInterrupt": true}}"#)
         _ = await supervisor.start()
-        let stubborn = try #require(await stand.status.managed?.token?.pid)
+        let stubborn = try #require(await stand.status.managed?.token)
         let stopping = Task { await supervisor.stop() }
         #expect(await stand.reaches(.stopping))
         let atStopping = await Self.inspect(supervisor, at: "Stopping")
@@ -628,7 +658,7 @@ import WireproxySystem
         #expect(atQuit.collections["stopTimers"] == 2)
 
         // Процесс завершается: остановка и выход заканчиваются, служебные значения сняты.
-        kill(stubborn, SIGKILL)
+        #expect(TestProcessSignals.system.send(.kill, to: stubborn) == .delivered)
         #expect(await stopping.value == .accepted)
         #expect(await quitting.value)
         #expect(await stand.status.process == .stopped)
@@ -781,8 +811,8 @@ import WireproxySystem
         Self.inspect(object: delegate, at: "check address changed")
 
         // Сбой: процесс завершён без команды приложения.
-        let pid = try #require(await supervisor.status.managed?.token?.pid)
-        kill(pid, SIGKILL)
+        let crashed = try #require(await supervisor.status.managed?.token)
+        #expect(TestProcessSignals.system.send(.kill, to: crashed) == .delivered)
         #expect(await shows(.failed(.signal(SIGKILL))))
         let failed = Self.inspect(object: delegate, at: "crash")
         #expect(failed.collections["composition.status.managed.listeners"] == nil)

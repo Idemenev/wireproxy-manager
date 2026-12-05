@@ -1,11 +1,17 @@
 import Darwin
 import Foundation
+import WireproxyCore
+import WireproxySystem
 
 /// Служебные подкоманды скриптов замеров (P1.7, P1.8).
 ///
 ///   wpm-measure identity --pid <PID>
 ///       экземпляр процесса: версия PID и время старта; по ним сверяется
 ///       экземпляр до и после наблюдения;
+///   wpm-measure instance --app-directory <каталог>
+///       управляемый wireproxy по записи экземпляра — только подтверждённый;
+///   wpm-measure ip <текст>
+///       нормальная форма IP-адреса по системному разбору либо `invalid`;
 ///   wpm-measure clock
 ///       пара отметок: монотонная (та же шкала, что у остальных отметок
 ///       утилиты) и настенная, наносекунды;
@@ -14,9 +20,80 @@ import Foundation
 package enum Observation {
     static let usage = """
         wpm-measure identity --pid <PID>
+               wpm-measure instance --app-directory <directory>
+               wpm-measure ip <text>
                wpm-measure clock
                wpm-measure network-verdict --directory <directory> --pid <PID> --seconds <seconds> --samples <samples>
         """
+
+    /// `instance`: управляемый wireproxy по записи экземпляра каталога
+    /// приложения. PID печатается, только если принадлежность подтверждена
+    /// тем же способом, что у приложения, до и после чтения (R-08); иначе —
+    /// `instance=unconfirmed`, `instance=none` — записи нет.
+    static func instance(_ arguments: [String]) -> Int32? {
+        guard let directory = value(of: "--app-directory", in: arguments).map({ URL(fileURLWithPath: $0) }) else { return nil }
+        var status = stat()
+        if lstat(directory.appendingPathComponent("instance.json").path, &status) != 0, errno == ENOENT {
+            print("instance=none")
+            return 2
+        }
+        guard case .success(let opened) = InstanceAccess.open(directory) else {
+            print("instance=unconfirmed reason=the instance record cannot be read safely")
+            return 2
+        }
+        defer { close(opened.directory) }
+        let verifier = OwnershipVerifier(inspector: SystemProcessInspector(), currentUserID: getuid())
+        guard case .own(let owned) = verifier.check(opened.record), case .own(let after) = verifier.check(opened.record),
+            after.token == owned.token
+        else {
+            print("instance=unconfirmed reason=ownership is not confirmed")
+            return 2
+        }
+        print("instance=confirmed pid=\(owned.token.pid) pid_version=\(owned.token.pidVersion)")
+        return 0
+    }
+
+    /// Нормальная форма IP-адреса по системному разбору (`inet_pton`,
+    /// `inet_ntop`); `nil` — не адрес IPv4 и не IPv6. IPv4-mapped IPv6
+    /// (`::ffff:a.b.c.d`) — тот же адрес IPv4.
+    package static func normalizedAddress(_ text: String) -> String? {
+        var v4 = in_addr()
+        if inet_pton(AF_INET, text, &v4) == 1 { return ipv4(&v4) }
+        var v6 = in6_addr()
+        if inet_pton(AF_INET6, text, &v6) == 1 {
+            let bytes = withUnsafeBytes(of: v6) { Array($0) }
+            if bytes[0..<10].allSatisfy({ $0 == 0 }), bytes[10] == 0xff, bytes[11] == 0xff {
+                withUnsafeMutableBytes(of: &v4) { $0.copyBytes(from: bytes[12..<16]) }
+                return ipv4(&v4)
+            }
+            var buffer = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+            guard inet_ntop(AF_INET6, &v6, &buffer, socklen_t(buffer.count)) != nil else { return nil }
+            return cString(buffer)
+        }
+        return nil
+    }
+
+    private static func ipv4(_ address: inout in_addr) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+        guard inet_ntop(AF_INET, &address, &buffer, socklen_t(buffer.count)) != nil else { return nil }
+        return cString(buffer)
+    }
+
+    /// Строка C из буфера — до завершающего нуля.
+    static func cString(_ buffer: [CChar]) -> String {
+        String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
+    /// `ip`: нормальная форма адреса либо `invalid` с кодом 2.
+    static func ip(_ arguments: [String]) -> Int32? {
+        guard arguments.count == 2 else { return nil }
+        guard let address = normalizedAddress(arguments[1]) else {
+            print("invalid")
+            return 2
+        }
+        print(address)
+        return 0
+    }
 
     static func identity(_ arguments: [String]) -> Int32? {
         guard let pid = value(of: "--pid", in: arguments).flatMap({ Int32($0) }), pid > 0 else { return nil }

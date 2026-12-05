@@ -90,10 +90,12 @@ import WireproxySystem
         defer { stand.cleanUp() }
         try Self.crash(at: "after-running", stand)
         let pid = try Self.survivor(stand)
+        // Процесс жив и управляется: его токен фиксируется сейчас.
+        let token = try TestProcessSignals.system.token(pid)
         await stand.supervisor.recover()
         #expect(await stand.status.process == .running)
 
-        kill(pid, SIGKILL)
+        #expect(TestProcessSignals.system.send(.kill, to: token) == .delivered)
         let ended = Date()
 
         #expect(await stand.reaches(.failed(.unknown), in: .seconds(2)))
@@ -108,11 +110,13 @@ import WireproxySystem
         defer { stand.cleanUp() }
         // Посторонний процесс того же пользователя под PID из записи: версия PID и маркер другие.
         let other = try FakeWireproxyInstallation()
+        // Срок жизни с запасом: если сигнал по токену не отправлен, заглушка завершится сама.
+        try other.writeControl(#"{"run": {"exitAfterMilliseconds": 60000}}"#)
         let foreign = try other.launch(environment: ["WIREPROXY_MANAGER_TOKEN": "6F1B2C3D-0000-4000-8000-00000000BEEF"])
-        defer { FakeWireproxyInstallation.terminate(pid: foreign.processIdentifier) }
-        _ = try other.waitForJournal(count: 1)
         let inspector = SystemProcessInspector()
         let token = try inspector.token(forPID: foreign.processIdentifier).get()
+        defer { TestProcessSignals.system.terminate(token) }
+        _ = try other.waitForJournal(count: 1)
         let stale = InstanceRecord.launching(
             bootSessionUUID: try #require(inspector.bootSessionUUID()), launchMarker: "6F1B2C3D-0000-4000-8000-00000000C0DE",
             executablePath: stand.fake.canonicalExecutablePath, listeners: [], proxies: []
@@ -287,9 +291,10 @@ import WireproxySystem
         // пока процесс жив; интервал — от последнего подтверждения его
         // существования до публикации `Failed`.
         _ = await stand.supervisor.start()
-        let killed = try #require(await stand.status.managed?.token?.pid)
+        let killedToken = try #require(await stand.status.managed?.token)
+        let killed = killedToken.pid
         let killedWatch = try #require(ExistenceWatch(pid: killed))
-        kill(killed, SIGKILL)
+        #expect(TestProcessSignals.system.send(.kill, to: killedToken) == .delivered)
         #expect(await stand.reaches(.failed(.signal(SIGKILL)), in: limit))
         #expect(await stand.eventually { killedWatch.isGone })
         let failedAt = try #require(stand.statuses.time(of: .failed(.signal(SIGKILL))))

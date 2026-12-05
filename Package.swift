@@ -82,7 +82,7 @@ let package = Package(
         ),
         .testTarget(
             name: "MeasurementTests",
-            dependencies: ["WireproxyCore", "WireproxySystem", "TestSupport", "FakeWireproxy", "wpm-measure"],
+            dependencies: ["WireproxyCore", "WireproxySystem", "WireproxyManagerApp", "TestSupport", "FakeWireproxy", "wpm-measure"],
             path: "Tests/MeasurementTests"
         ),
         .testTarget(

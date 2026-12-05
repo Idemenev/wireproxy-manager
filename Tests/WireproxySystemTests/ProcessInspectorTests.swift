@@ -14,11 +14,15 @@ import WireproxySystem
     ]
     /// Процесс, которого заведомо нет: PID больше наибольшего допустимого.
     static let missingPID: Int32 = 0x3FFF_FFF0
+    /// Срок жизни заглушки с запасом: если сигнал по токену не отправлен, она завершится сама.
+    static let lifetime = #"{"run": {"exitAfterMilliseconds": 60000}}"#
 
     @Test func auditTokenIdentifiesTheProcessInstance() throws {
         let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.lifetime)
         let process = try fake.launch(environment: Self.environment)
-        defer { FakeWireproxyInstallation.terminate(pid: process.processIdentifier) }
+        let launched = try TestProcessSignals.system.token(process.processIdentifier)
+        defer { TestProcessSignals.system.terminate(launched) }
         _ = try fake.waitForJournal(count: 1)
         let inspector = SystemProcessInspector()
 
@@ -30,7 +34,8 @@ import WireproxySystem
 
         // Другой экземпляр той же программы — другой токен.
         let other = try fake.launch(environment: Self.environment)
-        defer { FakeWireproxyInstallation.terminate(pid: other.processIdentifier) }
+        let otherLaunched = try TestProcessSignals.system.token(other.processIdentifier)
+        defer { TestProcessSignals.system.terminate(otherLaunched) }
         let otherToken = try inspector.token(forPID: other.processIdentifier).get()
         #expect(otherToken != token)
         #expect(otherToken.pidVersion != token.pidVersion)
@@ -38,9 +43,11 @@ import WireproxySystem
 
     @Test func traitsCarryEnvironmentPathUserAndStartTime() throws {
         let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.lifetime)
         let before = Date().timeIntervalSince1970
         let process = try fake.launch(environment: Self.environment)
-        defer { FakeWireproxyInstallation.terminate(pid: process.processIdentifier) }
+        let launched = try TestProcessSignals.system.token(process.processIdentifier)
+        defer { TestProcessSignals.system.terminate(launched) }
         _ = try fake.waitForJournal(count: 1)
         let inspector = SystemProcessInspector()
 
@@ -59,8 +66,10 @@ import WireproxySystem
 
     @Test func markerIsReadAfterTheParentBecamePIDOne() throws {
         let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.lifetime)
         let pid = try fake.launchDetached(environment: Self.environment)
-        defer { FakeWireproxyInstallation.terminate(pid: pid) }
+        let launched = try TestProcessSignals.system.token(pid)
+        defer { TestProcessSignals.system.terminate(launched) }
         let inspector = SystemProcessInspector()
 
         var parent = proc_bsdinfo()
@@ -78,12 +87,17 @@ import WireproxySystem
     @Test func candidatesAreProcessesOfTheUserStartedFromTheSameFile() throws {
         let fake = try FakeWireproxyInstallation()
         let other = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.lifetime)
+        try other.writeControl(Self.lifetime)
         let first = try fake.launch()
+        let firstToken = try TestProcessSignals.system.token(first.processIdentifier)
+        defer { TestProcessSignals.system.terminate(firstToken) }
         let second = try fake.launch()
+        let secondToken = try TestProcessSignals.system.token(second.processIdentifier)
+        defer { TestProcessSignals.system.terminate(secondToken) }
         let foreign = try other.launch()
-        defer {
-            for process in [first, second, foreign] { FakeWireproxyInstallation.terminate(pid: process.processIdentifier) }
-        }
+        let foreignToken = try TestProcessSignals.system.token(foreign.processIdentifier)
+        defer { TestProcessSignals.system.terminate(foreignToken) }
         let inspector = SystemProcessInspector()
         let path = fake.canonicalExecutablePath
 
@@ -169,10 +183,12 @@ import WireproxySystem
 
     @Test func exitedProcessIsMissing() throws {
         let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.lifetime)
         let process = try fake.launch()
         let pid = process.processIdentifier
+        let launched = try TestProcessSignals.system.token(pid)
         _ = try fake.waitForJournal(count: 1)
-        FakeWireproxyInstallation.terminate(pid: pid)
+        TestProcessSignals.system.terminate(launched)
         process.waitUntilExit()
 
         #expect(SystemProcessInspector().token(forPID: pid) == .failure(.noSuchProcess))
@@ -190,8 +206,10 @@ import WireproxySystem
         // Сквозная проверка с логикой принадлежности: свой процесс; после exec — уже нет.
         let fake = try FakeWireproxyInstallation()
         let inspector = SystemProcessInspector()
+        try fake.writeControl(Self.lifetime)
         let process = try fake.launch(environment: Self.environment)
-        defer { FakeWireproxyInstallation.terminate(pid: process.processIdentifier) }
+        let launched = try TestProcessSignals.system.token(process.processIdentifier)
+        defer { TestProcessSignals.system.terminate(launched) }
         _ = try fake.waitForJournal(count: 1)
         let verifier = OwnershipVerifier(inspector: inspector, currentUserID: getuid())
         let launching = InstanceRecord.launching(

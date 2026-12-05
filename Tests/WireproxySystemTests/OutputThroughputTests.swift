@@ -26,7 +26,9 @@ import WireproxySystem
         let fake = try FakeWireproxyInstallation()
         // Две половины потока подряд, без паузы: отчёт после первой — отметка середины потока.
         let half = #"{"bytes": 99, "count": \#(Self.records / 2), "perSecond": \#(Self.perSecond)}"#
-        try fake.writeControl(#"{"run": {"httpProxy": "127.0.0.1:\#(proxyPort)", "writes": [\#(half), \#(half)]}}"#)
+        // Срок жизни с запасом (поток — около 10 с): заглушка не останется после теста.
+        try fake.writeControl(
+            #"{"run": {"httpProxy": "127.0.0.1:\#(proxyPort)", "writes": [\#(half), \#(half)], "exitAfterMilliseconds": 90000}}"#)
         let temporary = try TemporaryDirectory(prefix: "wpm-throughput")
         let received = Mutex(0)
         let store = SegmentedLogStore(logs: temporary.url.appendingPathComponent("Logs")) { event in
@@ -47,8 +49,10 @@ import WireproxySystem
         process.standardError = processEnd
         try process.run()
         pair.closeProcessEnd()
+        let signals = TestProcessSignals.system
+        let token = try signals.token(process.processIdentifier)
         defer {
-            FakeWireproxyInstallation.terminate(pid: process.processIdentifier)
+            signals.terminate(token)
             reader.finish()
         }
 

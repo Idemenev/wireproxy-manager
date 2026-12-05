@@ -8,6 +8,9 @@ import WireproxySystem
 
 /// Запуск процесса заглушки (R-06, R-07, FR-005, TR-003).
 @Suite struct ProcessLauncherTests {
+    /// Срок жизни заглушки с запасом: если сигнал по токену не отправлен, она завершится сама.
+    static let lifetime = #"{"run": {"exitAfterMilliseconds": 60000}}"#
+
     static let config = Data("[Interface]\nPrivateKey = d2lyZXByb3h5LW1hbmFnZXItdGVzdC1rZXktMDAwMDE=\n".utf8)
     static let environment = [
         "WIREPROXY_MANAGER_TOKEN": "6F1B2C3D-0000-4000-8000-00000000D004",
@@ -52,12 +55,14 @@ import WireproxySystem
             #expect(getenv(name) != nil)
         }
         let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.lifetime)
         let terminations = Terminations()
 
         let launched = try FoundationProcessLauncher().launch(Self.request(fake), output: FakeOutputConsumer()) {
             terminations.append($0)
         }
-        defer { FakeWireproxyInstallation.terminate(pid: launched.pid) }
+        let launchedToken = try TestProcessSignals.system.token(launched.pid)
+        defer { TestProcessSignals.system.terminate(launchedToken) }
 
         let entry = try #require(try fake.waitForJournal(count: 1).first)
         #expect(entry.pid == launched.pid)
@@ -75,10 +80,12 @@ import WireproxySystem
 
     @Test func largeInputReachesTheProcessCompletely() throws {
         let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.lifetime)
         let input = Data((0..<1_048_576).map { UInt8(truncatingIfNeeded: $0 &* 31) })
 
         let launched = try FoundationProcessLauncher().launch(Self.request(fake, input: input), output: FakeOutputConsumer()) { _ in }
-        defer { FakeWireproxyInstallation.terminate(pid: launched.pid) }
+        let launchedToken = try TestProcessSignals.system.token(launched.pid)
+        defer { TestProcessSignals.system.terminate(launchedToken) }
 
         let entry = try #require(try fake.waitForJournal(count: 1).first)
         #expect(entry.inputBytes == input.count)
@@ -87,11 +94,13 @@ import WireproxySystem
 
     @Test func processRunsInTheRequestedWorkingDirectory() throws {
         let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.lifetime)
         let directory = try TemporaryDirectory(prefix: "wpm-cwd")
 
         let launched = try FoundationProcessLauncher().launch(
             Self.request(fake, directory: directory.url.path), output: FakeOutputConsumer()) { _ in }
-        defer { FakeWireproxyInstallation.terminate(pid: launched.pid) }
+        let launchedToken = try TestProcessSignals.system.token(launched.pid)
+        defer { TestProcessSignals.system.terminate(launchedToken) }
         _ = try fake.waitForJournal(count: 1)
 
         var info = proc_vnodepathinfo()
@@ -115,7 +124,9 @@ import WireproxySystem
         let launched = try FoundationProcessLauncher().launch(Self.request(fake), output: consumer) { termination in
             terminations.append(termination)
         }
-        defer { FakeWireproxyInstallation.terminate(pid: launched.pid) }
+        // Заглушка завершается сама; сигнал — только если она ещё жива и её токен получен.
+        let launchedToken = try? TestProcessSignals.system.token(launched.pid)
+        defer { if let launchedToken { TestProcessSignals.system.terminate(launchedToken) } }
 
         try #require(terminations.wait())
         let deadline = Date().addingTimeInterval(3)
@@ -157,7 +168,9 @@ import WireproxySystem
         defer { consumer.release() }
 
         let launched = try FoundationProcessLauncher().launch(Self.request(fake), output: consumer) { terminations.append($0) }
-        defer { FakeWireproxyInstallation.terminate(pid: launched.pid) }
+        // Заглушка завершается сама; сигнал — только если она ещё жива и её токен получен.
+        let launchedToken = try? TestProcessSignals.system.token(launched.pid)
+        defer { if let launchedToken { TestProcessSignals.system.terminate(launchedToken) } }
 
         // Потребитель всё ещё задержан, а причина уже сообщена.
         #expect(terminations.wait(timeout: 3))
@@ -180,7 +193,9 @@ import WireproxySystem
         let launched = try FoundationProcessLauncher().launch(Self.request(fake), output: FakeOutputConsumer()) {
             terminations.append($0)
         }
-        defer { FakeWireproxyInstallation.terminate(pid: launched.pid) }
+        // Заглушка завершается сама; сигнал — только если она ещё жива и её токен получен.
+        let launchedToken = try? TestProcessSignals.system.token(launched.pid)
+        defer { if let launchedToken { TestProcessSignals.system.terminate(launchedToken) } }
 
         try #require(terminations.wait())
         #expect(terminations.all == [.signaled(signal: SIGTERM)])
@@ -188,11 +203,13 @@ import WireproxySystem
 
     @Test func interruptByTokenStopsTheLaunchedProcessWithCodeZero() throws {
         let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.lifetime)
         let terminations = Terminations()
         let launched = try FoundationProcessLauncher().launch(Self.request(fake), output: FakeOutputConsumer()) {
             terminations.append($0)
         }
-        defer { FakeWireproxyInstallation.terminate(pid: launched.pid) }
+        let launchedToken = try TestProcessSignals.system.token(launched.pid)
+        defer { TestProcessSignals.system.terminate(launchedToken) }
         _ = try fake.waitForJournal(count: 1)
         let token = try SystemProcessInspector().token(forPID: launched.pid).get()
 
@@ -226,6 +243,7 @@ import WireproxySystem
 
     @Test func executableFileIsNotChangedByTheLaunch() throws {
         let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.lifetime)
         func fingerprint() throws -> [String] {
             let attributes = try FileManager.default.attributesOfItem(atPath: fake.executableURL.path)
             return [
@@ -236,8 +254,9 @@ import WireproxySystem
         let before = try fingerprint()
 
         let launched = try FoundationProcessLauncher().launch(Self.request(fake), output: FakeOutputConsumer()) { _ in }
+        let launchedToken = try TestProcessSignals.system.token(launched.pid)
         _ = try fake.waitForJournal(count: 1)
-        FakeWireproxyInstallation.terminate(pid: launched.pid)
+        TestProcessSignals.system.terminate(launchedToken)
 
         #expect(try fingerprint() == before)
     }

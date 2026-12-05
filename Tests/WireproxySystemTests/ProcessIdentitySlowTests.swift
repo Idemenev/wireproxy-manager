@@ -36,6 +36,8 @@ import WireproxySystem
             for _ in 0..<64 {
                 guard let holder = spawn("/bin/sleep", ["120"]) else { return nil }
                 if holder == target { return holder }
+                // Сигнал по PID здесь безопасен: `holder` — непожатый дочерний
+                // процесс теста (`posix_spawn` без `Process`), его PID занят до `waitpid`.
                 kill(holder, SIGKILL)
                 reap(holder)
                 if holder > target { break }
@@ -51,22 +53,27 @@ import WireproxySystem
 
         // Экземпляр, которым приложение управляло: токен получен, процесс завершён.
         let fake = try FakeWireproxyInstallation()
+        // Срок жизни с запасом: если сигнал по токену не отправлен, заглушка завершится сама.
+        try fake.writeControl(#"{"run": {"exitAfterMilliseconds": 60000}}"#)
         let marker = "6F1B2C3D-0000-4000-8000-00000000C003"
         let process = try fake.launch(environment: [OwnershipVerifier.markerVariable: marker])
-        _ = try fake.waitForJournal(count: 1)
         let pid = process.processIdentifier
-        let staleToken = try inspector.token(forPID: pid).get()
+        // Токен — сразу после запуска, уборка — до операций, которые могут не удаться.
+        let staleToken = try TestProcessSignals.system.token(pid)
+        defer { TestProcessSignals.system.terminate(staleToken) }
+        _ = try fake.waitForJournal(count: 1)
         let traits = try inspector.traits(forPID: pid).get()
         let record = InstanceRecord.launching(
             bootSessionUUID: try #require(inspector.bootSessionUUID()), launchMarker: marker,
             executablePath: fake.canonicalExecutablePath, listeners: [], proxies: []
         ).running(pid: pid, pidVersion: staleToken.pidVersion, processStartTime: traits.startTime)
-        FakeWireproxyInstallation.terminate(pid: pid)
+        TestProcessSignals.system.terminate(staleToken)
         process.waitUntilExit()
 
         // Посторонний процесс под тем же PID.
         let holder = try #require(Self.occupy(pid: pid, attempts: 400_000), "the PID was not reused")
         defer {
+            // Непожатый дочерний процесс теста: PID занят до `waitpid` ниже.
             kill(holder, SIGKILL)
             Self.reap(holder)
         }

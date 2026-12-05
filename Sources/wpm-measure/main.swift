@@ -21,6 +21,16 @@
 //
 // Приостанавливает управляемый wireproxy на время замера только по
 // подтверждённой записи экземпляра и audit token; см. Suspension.swift.
+//
+//   wpm-measure ready <путь к .app> [--runs <число>]
+//
+// Готовность после запуска (SC-008): время от старта процесса до значка; см.
+// ReadyTimer.swift.
+//
+//   wpm-measure watch [--heap-pid <PID>] [--heap-interval <секунды>]
+//
+// События файловой системы и состав памяти в контрольном прогоне отсутствия
+// телеметрии (SC-023); см. Watch.swift.
 
 import Foundation
 
@@ -34,7 +44,7 @@ func value(of option: String, in arguments: [String]) -> String? {
     return arguments[index + 1]
 }
 
-let usage = "usage: wpm-measure sample --pid <PID> --duration <seconds> [--build-id <id>]\n       \(IconWatch.usage)\n       \(Suspension.usage)\n       \(Observation.usage)\n       \(ResultWatch.usage)"
+let usage = "usage: wpm-measure sample --pid <PID> --duration <seconds> [--build-id <id>]\n       \(IconWatch.usage)\n       \(Suspension.usage)\n       \(Observation.usage)\n       \(ResultWatch.usage)\n       \(ReadyTimer.usage)\n       \(Watch.usage)"
 let arguments = Array(CommandLine.arguments.dropFirst())
 if arguments.first == "icon" {
     guard let code = IconWatch.run(arguments) else { fail(usage, code: 64) }
@@ -57,6 +67,12 @@ switch arguments.first {
 case "identity":
     guard let code = Observation.identity(arguments) else { fail(usage, code: 64) }
     exit(code)
+case "instance":
+    guard let code = Observation.instance(arguments) else { fail(usage, code: 64) }
+    exit(code)
+case "ip":
+    guard let code = Observation.ip(arguments) else { fail(usage, code: 64) }
+    exit(code)
 case "clock":
     exit(Observation.clock())
 case "stamp":
@@ -66,6 +82,12 @@ case "network-verdict":
     exit(code)
 case "observe":
     guard let code = ResultWatch.run(arguments) else { fail(usage, code: 64) }
+    exit(code)
+case "ready":
+    guard let code = ReadyTimer.run(arguments) else { fail(usage, code: 64) }
+    exit(code)
+case "watch":
+    guard let code = Watch.run(arguments) else { fail(usage, code: 64) }
     exit(code)
 default:
     break

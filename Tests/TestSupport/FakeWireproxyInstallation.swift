@@ -211,11 +211,4 @@ public struct FakeWireproxyInstallation: Sendable {
         guard let token, sender.send(.kill, to: token) == .delivered else { return }
         process.waitUntilExit()
     }
-
-    /// Завершает процесс заглушки и ждёт, пока он исчезнет.
-    public static func terminate(pid: Int32) {
-        kill(pid, SIGKILL)
-        let deadline = Date().addingTimeInterval(5)
-        while processExists(pid), Date() < deadline { usleep(5000) }
-    }
 }

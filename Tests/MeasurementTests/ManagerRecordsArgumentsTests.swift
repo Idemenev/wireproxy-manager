@@ -66,10 +66,11 @@ import wpm_measure
         // Регрессия целевого ревью US3 №5: процесс сменился, пока читались
         // аргументы, — повторная проверка принадлежности это обнаруживает.
         let replaced = try Stand()
+        let stub = replaced.stub.token
         let check = ManagerRecords.checkArguments(appDirectory: replaced.directory.url) { pid in
             let arguments = SystemProcessInspector.launchArguments(ofPID: pid)
-            kill(pid, SIGKILL)
-            while proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, nil, 0) > 0 { usleep(1_000) }
+            // Заглушка стенда завершается по токену запуска, не по PID из записи.
+            if pid == stub.pid { TestProcessSignals.system.terminate(stub) }
             return arguments
         }
         #expect(check == .notVerified)

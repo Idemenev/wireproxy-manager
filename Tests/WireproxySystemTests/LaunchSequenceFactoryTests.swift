@@ -31,9 +31,8 @@ import WireproxySystem
     @Test func secondStartDoesNotRunAnotherCheckUntilTheFirstIsConfirmedGone() throws {
         let fake = try FakeWireproxyInstallation()
         try fake.writeControl(#"{"check": {"hang": true}}"#)
-        defer {
-            for entry in (try? fake.journal()) ?? [] { FakeWireproxyInstallation.terminate(pid: entry.pid) }
-        }
+        // Процессы заглушки, оставшиеся после теста, — по пути её копии и audit token.
+        defer { TestProcessSignals.system.terminateAll(startedFrom: fake.canonicalExecutablePath) }
         let temporary = try TemporaryDirectory()
         let directory = AppDirectory(url: temporary.url.appendingPathComponent("app", isDirectory: true))
         try directory.prepare()
@@ -66,6 +65,8 @@ import WireproxySystem
         let check = try #require(try fake.journal().first)
         #expect(check.mode == "check")
         #expect(FakeWireproxyInstallation.processExists(check.pid))
+        // Процесс проверки жив и зависает: его токен фиксируется сейчас.
+        let hanging = try TestProcessSignals.system.token(check.pid)
         #expect(sender.sent.isEmpty)
         #expect(factory.isCheckPending)
         #expect(store.read() == .absent)
@@ -78,7 +79,7 @@ import WireproxySystem
         #expect(sender.sent.isEmpty)
 
         // Завершение первой проверки подтверждено: следующий Start проходит.
-        FakeWireproxyInstallation.terminate(pid: check.pid)
+        TestProcessSignals.system.terminate(hanging)
         let deadline = Date().addingTimeInterval(5)
         while factory.isCheckPending, Date() < deadline { usleep(10_000) }
         #expect(!factory.isCheckPending)

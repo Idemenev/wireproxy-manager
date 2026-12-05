@@ -3,6 +3,7 @@ import Testing
 import TestSupport
 import WireproxyCore
 import WireproxySystem
+import wpm_measure
 
 /// Приостановка процесса для замеров (P1.1; quickstart.md, R-12, R-08):
 /// `wpm-measure suspend`. Сигналы получает только экземпляр, принадлежность
@@ -18,17 +19,22 @@ import WireproxySystem
         let installation: FakeWireproxyInstallation
         let process: Process
         let marker: String
+        /// Audit token, зафиксированный сразу после запуска: сигналы — только по нему.
+        let token: ProcessToken
 
         init(marker: String = UUID().uuidString, arguments: [String] = ["-c", "/dev/stdin"]) throws {
             self.marker = marker
             installation = try FakeWireproxyInstallation()
+            // Срок жизни с запасом: если сигнал по токену не отправлен, заглушка завершится сама.
+            try installation.writeControl(#"{"run": {"exitAfterMilliseconds": 60000}}"#)
             process = try installation.launch(arguments: arguments, environment: [OwnershipVerifier.markerVariable: marker])
+            token = try TestProcessSignals.system.token(process.processIdentifier)
         }
 
         deinit {
-            // Заглушка — собственный процесс теста: она завершается по своему PID.
-            kill(process.processIdentifier, SIGCONT)
-            kill(process.processIdentifier, SIGKILL)
+            // Заглушка — собственный процесс теста: она завершается по токену запуска.
+            SuspensionTests.deliver(SIGCONT, to: token)
+            TestProcessSignals.system.terminate(token)
         }
 
         var pid: Int32 { process.processIdentifier }
@@ -114,10 +120,21 @@ import WireproxySystem
             process.standardOutput = output
             process.standardError = FileHandle.nullDevice
             try process.run()
+            token = try? TestProcessSignals.system.token(process.processIdentifier)
         }
 
+        /// Audit token, зафиксированный сразу после запуска; `nil` — процесс уже
+        /// завершился. После `exec` тест фиксирует токен заново.
+        var token: ProcessToken?
+
         deinit {
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            if let token { TestProcessSignals.system.terminate(token) }
+        }
+
+        /// Токен процесса; без него тест не засчитывается.
+        func requireToken() throws -> ProcessToken {
+            guard let token else { throw TestProcessSignals.MissingToken(pid: pid) }
+            return token
         }
 
         var pid: Int32 { process.processIdentifier }
@@ -183,9 +200,23 @@ import WireproxySystem
         try Driven(try measure(), ["suspend", "--app-directory", stand.directory.url.path] + arguments)
     }
 
+    /// Сигнал участнику испытания — по audit token (`ProcessWatch.send`, тот же
+    /// вызов ядра, что у замеров); сигнала по PID нет.
+    @discardableResult
+    static func deliver(_ signal: Int32, to token: ProcessToken) -> ProcessWatch.Delivery {
+        ProcessWatch.send(signal, to: token)
+    }
+
+    /// Токен сторожа по PID из вывода посредника: сторож жив и ждёт, его токен
+    /// фиксируется сразу. Без токена тест не засчитывается.
+    static func keeperToken(_ driven: Driven) throws -> ProcessToken {
+        let pid = try #require(driven.value("keeper_pid").flatMap { Int32($0) })
+        return try TestProcessSignals.system.token(pid)
+    }
+
     /// Отпускает сторожа, остановленного в тестовой точке: сторож ждёт `SIGUSR1`.
-    static func release(_ keeper: Int32) {
-        kill(keeper, SIGUSR1)
+    static func release(_ keeper: ProcessToken) {
+        deliver(SIGUSR1, to: keeper)
     }
 
     // MARK: - Подтверждённый экземпляр
@@ -285,7 +316,7 @@ import WireproxySystem
 
     @Test func aKeeperStartedDirectlyDoesNotTouchAProcessSuspendedBeforeTheMeasurement() throws {
         let stand = try Stand()
-        kill(stand.stub.pid, SIGSTOP)
+        #expect(Self.deliver(SIGSTOP, to: stand.stub.token) == .delivered)
         #expect(stand.stub.becomes(stopped: true, within: 1))
         let keeper = try Self.keeper(stand)
         keeper.send("stop")
@@ -344,15 +375,15 @@ import WireproxySystem
         let stand = try Stand()
         let first = try Self.suspend(stand, ["--max", "20", "--keeper-pause-at", "stop-announced"])
         #expect(first.line("ready") != nil)
-        let firstKeeper = try #require(first.value("keeper_pid").flatMap { Int32($0) })
+        let firstKeeper = try Self.keeperToken(first)
         first.send("stop")
         #expect(first.line("point=stop-announced") != nil)
         let second = try Self.keeper(stand)
         usleep(200_000)
         Self.release(firstKeeper)
         #expect(first.value("suspended_at_ns") != nil)
-        kill(firstKeeper, SIGKILL)
-        kill(first.pid, SIGKILL)
+        #expect(Self.deliver(SIGKILL, to: firstKeeper) == .delivered)
+        #expect(Self.deliver(SIGKILL, to: try first.requireToken()) == .delivered)
         #expect(stand.stub.isStopped)
 
         #expect(second.exitCode(within: 5) == 2, "\(second.lines)")
@@ -369,17 +400,17 @@ import WireproxySystem
         let first = try Self.suspend(
             stand, ["--max", "20", "--keeper-pause-at", "stop-announced", "--measurer-pause-at", "recovery"])
         #expect(first.line("ready") != nil)
-        let firstKeeper = try #require(first.value("keeper_pid").flatMap { Int32($0) })
+        let firstKeeper = try Self.keeperToken(first)
         first.send("stop")
         #expect(first.line("point=stop-announced") != nil)
-        kill(firstKeeper, SIGKILL)
+        #expect(Self.deliver(SIGKILL, to: firstKeeper) == .delivered)
         #expect(first.line("point=recovery") != nil)
 
         let second = try Self.suspend(stand, ["--max", "20", "--now"])
         #expect(second.exitCode() == 2, "\(second.lines)")
         #expect(second.value("result", within: 0) == "busy")
 
-        Self.release(first.pid)
+        Self.release(try first.requireToken())
         #expect(first.value("recovered") == "confirmed")
         #expect(stand.stub.stays(stopped: false, for: 0.3))
     }
@@ -442,7 +473,7 @@ import WireproxySystem
 
     @Test func aProcessSuspendedBeforeTheMeasurementIsNeitherSuspendedNorResumed() throws {
         let stand = try Stand()
-        kill(stand.stub.pid, SIGSTOP)
+        #expect(Self.deliver(SIGSTOP, to: stand.stub.token) == .delivered)
         #expect(stand.stub.becomes(stopped: true, within: 1))
 
         let measurer = try Self.suspend(stand, ["--max", "20", "--now"])
@@ -497,7 +528,7 @@ import WireproxySystem
         measurer.send("stop")
         #expect(measurer.value("suspended_at_ns") != nil)
 
-        kill(stand.stub.pid, SIGKILL)
+        #expect(Self.deliver(SIGKILL, to: stand.stub.token) == .delivered)
         stand.stub.process.waitUntilExit()
         measurer.send("resume")
 
@@ -527,47 +558,46 @@ import WireproxySystem
                 try Self.measure(), stand.directory.url.path, point,
             ])
         #expect(parent.line("ready") != nil)
-        let keeper = try #require(parent.value("keeper_pid").flatMap { Int32($0) })
+        let keeper = try Self.keeperToken(parent)
         defer { Self.release(keeper) }
-        let measurer = try #require(Self.child(of: parent.pid))
+        let measurer = try TestProcessSignals.system.token(try #require(Self.child(of: parent.pid)))
+        // Оболочка — уже после `exec` из perl: её токен фиксируется сейчас; она
+        // ждёт измерителя и жива.
+        parent.token = try TestProcessSignals.system.token(parent.pid)
+        let leader = try parent.requireToken()
         parent.send("stop")
         #expect(parent.line("point=\(point)") != nil)
 
         switch victim {
-        case .measurer: kill(measurer, SIGKILL)
-        case .keeper: kill(keeper, SIGKILL)
-        case .parent: kill(parent.pid, SIGKILL)
-        case .group: kill(-parent.pid, SIGKILL)
+        case .measurer: #expect(Self.deliver(SIGKILL, to: measurer) == .delivered)
+        case .keeper: #expect(Self.deliver(SIGKILL, to: keeper) == .delivered)
+        case .parent: #expect(Self.deliver(SIGKILL, to: leader) == .delivered)
+        case .group:
+            // Сигнал группе адресуется по её номеру — это и есть испытание. Лидер
+            // группы — оболочка теста — подтверждён токеном непосредственно перед
+            // сигналом: пока он жив, номер группы не может достаться другой группе.
+            try #require(ProcessWatch.state(of: leader) != .gone)
+            #expect(killpg(leader.pid, SIGKILL) == 0)
         }
         // Сторож, если жив, продолжает с точки остановки.
         Self.release(keeper)
 
         // Итог — когда сторож завершился: процесс возобновлён и больше не приостанавливается.
-        #expect(Self.ends(keeper, within: 5))
+        #expect(TestProcessSignals.system.awaitGone(keeper, timeout: 5))
         #expect(stand.stub.becomes(stopped: false, within: 3))
         #expect(stand.stub.stays(stopped: false, for: 0.5))
-    }
-
-    /// Ждёт, пока процесса не станет; не дольше `seconds`.
-    static func ends(_ pid: Int32, within seconds: Double) -> Bool {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
-            if kill(pid, 0) != 0, errno == ESRCH { return true }
-            usleep(10_000)
-        }
-        return false
     }
 
     @Test func whenBothTheMeasurerAndTheKeeperAreKilledRecoveryResumesTheProcess() throws {
         let stand = try Stand()
         let measurer = try Self.suspend(stand, ["--max", "20", "--keeper-pause-at", "stopped"])
         #expect(measurer.line("ready") != nil)
-        let keeper = try #require(measurer.value("keeper_pid").flatMap { Int32($0) })
+        let keeper = try Self.keeperToken(measurer)
         measurer.send("stop")
         #expect(measurer.line("point=stopped") != nil)
 
-        kill(keeper, SIGKILL)
-        kill(measurer.pid, SIGKILL)
+        #expect(Self.deliver(SIGKILL, to: keeper) == .delivered)
+        #expect(Self.deliver(SIGKILL, to: try measurer.requireToken()) == .delivered)
         // Остаток, принятый пользователем: процесс остаётся приостановленным.
         #expect(stand.stub.stays(stopped: true, for: 0.5))
 
@@ -602,12 +632,13 @@ import WireproxySystem
         let stand = try Stand()
         let measurer = try Self.suspend(stand, ["--max", "20", "--keeper-pause-at", "stopped", "--recovery-wait-ms", "300"])
         #expect(measurer.line("ready") != nil)
-        let keeper = try #require(measurer.value("keeper_pid").flatMap { Int32($0) })
+        let keeper = try Self.keeperToken(measurer)
         measurer.send("stop")
         #expect(measurer.line("point=stopped") != nil)
         // Посредник стоит, пока сторож гибнет и блокировку берёт тест: он увидит её занятой.
-        kill(measurer.pid, SIGSTOP)
-        kill(keeper, SIGKILL)
+        let measurerToken = try measurer.requireToken()
+        #expect(Self.deliver(SIGSTOP, to: measurerToken) == .delivered)
+        #expect(Self.deliver(SIGKILL, to: keeper) == .delivered)
         let lock = open(stand.directory.url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
         defer { close(lock) }
         var locked = false
@@ -616,7 +647,7 @@ import WireproxySystem
             if !locked { usleep(10_000) }
         }
         try #require(locked)
-        kill(measurer.pid, SIGCONT)
+        #expect(Self.deliver(SIGCONT, to: measurerToken) == .delivered)
         let reason = try #require(measurer.value("reason"))
         #expect(measurer.exitCode() == 3)
         flock(lock, LOCK_UN)
@@ -635,7 +666,7 @@ import WireproxySystem
     @Test(arguments: [ManualResultScriptTests.manual, ManualResultScriptTests.automatic])
     func theRecoveryCommandPrintedByAScriptRunsAsPrinted(script: String) throws {
         let stand = try Stand()
-        kill(stand.stub.pid, SIGSTOP)
+        #expect(Self.deliver(SIGSTOP, to: stand.stub.token) == .delivered)
         #expect(stand.stub.becomes(stopped: true, within: 2))
         let tool = try FakeWireproxyInstallation.builtProductURL(named: "wpm-measure")
         let outcome = try ManualResultScriptTests.evaluate(
@@ -662,11 +693,11 @@ import WireproxySystem
         let stand = try Stand()
         let measurer = try Self.suspend(stand, ["--max", "20", "--keeper-pause-at", "stopped"])
         #expect(measurer.line("ready") != nil)
-        let keeper = try #require(measurer.value("keeper_pid").flatMap { Int32($0) })
+        let keeper = try Self.keeperToken(measurer)
         defer { Self.release(keeper) }
         measurer.send("stop")
         #expect(measurer.line("point=stopped") != nil)
-        kill(measurer.pid, SIGKILL)
+        #expect(Self.deliver(SIGKILL, to: try measurer.requireToken()) == .delivered)
 
         // Блокировка унаследована сторожем: второй измеритель не начинает.
         let second = try Self.suspend(stand, ["--max", "20", "--now"])
@@ -754,7 +785,7 @@ import WireproxySystem
         #expect(script.value("suspended", within: 10) != nil)
         #expect(stand.stub.isStopped)
 
-        kill(script.pid, SIGKILL)
+        #expect(Self.deliver(SIGKILL, to: try script.requireToken()) == .delivered)
 
         #expect(stand.stub.becomes(stopped: false, within: 3))
         #expect(stand.stub.stays(stopped: false, for: 0.5))

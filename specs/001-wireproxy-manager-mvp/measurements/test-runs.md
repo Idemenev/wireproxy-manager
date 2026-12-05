@@ -753,3 +753,93 @@ Debug — `WireproxyCoreTests` (406), `StubStopTests`, `RusageReaderTests`,
   `build/WireproxyManager.app` не пересобирался: из него запущен работающий
   Manager пользователя; его пересборка — шаг подготовки ручной приёмки
   (manual-tests/us4-metrics.md).
+
+Polish, этап A (2026-12-04):
+
+- профильные прогоны Debug: наборы с переводом сигналов на токены — 129
+  тестов, 0 упало; `WPM_SLOW_TESTS=1 swift test --filter
+  ProcessIdentitySlowTests` — 1 тест, 82,5 с; `StateInventoryTests`,
+  `MenuModelTests`, `SourceRulesTests` (15), `RepetitionTests` (2, около
+  156 с), `ReadyVerdictTests` (5), `WatchTests` (2), `SoakScriptTests` (3) —
+  0 упало; процессов заглушек после прогонов не осталось;
+- пять целевых повторов каждого из трёх ранее нестабильных тестов — все
+  прошли;
+- полные прогоны Debug (`swift test`) и Release (`swift test -c release`) на
+  окончательном коде этапа — 884 теста (наборы 227, 406, 15, 177, 59),
+  880 выполнено, 4 пропущено (`staleTokenDoesNotReachAnotherProcessUnderTheSamePID`
+  — нужен `WPM_SLOW_TESTS=1`; `updatesArriveWhileTheStatusMenuIsOpen`,
+  `metricsOfAKnownStubArriveWhileTheStatusMenuIsOpen`,
+  `theLogWindowOpensWithinOneSecondWithAFullStore` — нужен `WPM_UI_TESTS=1`),
+  0 упало, 0 предупреждений компилятора, код 0. Процессов заглушек после
+  прогонов не осталось. Набор `AcceptanceTests` теперь идёт около 150 с —
+  из-за `RepetitionTests`;
+- первый полный прогон Debug этапа упал на `SourceRulesTests`: запись на
+  диск в первой версии `wpm-measure watch`; исправлено, прогоны повторены.
+- бандлы `build/WireproxyManager.app` и `build/WireproxyManagerTest.app` на
+  этапе A не пересобирались.
+
+Исправления по ревью Polish №1 (2026-12-04):
+
+- профильные прогоны Debug: `TestProcessSignalsTests` (5), `ReadyVerdictTests`
+  (7), `WatchTests` (5), `LogWindowTimingTests` (1 + 1 пропущен без экрана),
+  `MeasureScriptTests` (11), `RepetitionTests` (3), `StateInventoryTests` (6),
+  `SoakScriptTests` (6, в том числе 7 случаев сравнения адресов),
+  `InstanceCommandTests` (3) — 0 упало;
+- `WPM_SLOW_TESTS=1 swift test --filter ProcessIdentitySlowTests` — прошёл,
+  84,1 с;
+- полные прогоны Debug и Release — 903 теста (наборы 227, 411, 15, 190, 60),
+  899 выполнено, 4 пропущено (медленный тест и три UI-теста), 0 упало,
+  0 предупреждений компилятора, код 0. Два «known issue» — ожидаемые
+  находки в `accumulationClearedWhileWaitingForQuietIsFound`
+  (`withKnownIssue`). Процессов заглушек, `soak.sh` и `watch` после
+  прогонов не осталось.
+
+Исправления по целевому ревью Polish №2 (2026-12-04):
+
+- профильные прогоны Debug: `TestProcessSignalsTests` (6), `InstanceCommandTests`
+  (4), `SuspensionTests` и `ManagerRecordsArgumentsTests`, `ReadyVerdictTests`
+  (8), `WatchTests` (6), `RepetitionTests` (3), `SoakScriptTests` (10, в
+  том числе 10 случаев сравнения адресов), `AddressNormalizationTests` (2) —
+  0 упало; процессов скрипта и подставных загрузок не осталось;
+- полные прогоны Debug и Release — 913 тестов (наборы 227, 412, 15, 199, 60),
+  909 выполнено, 4 пропущено (медленный тест и три UI-теста), 0 упало,
+  0 предупреждений компилятора, код 0; два «known issue» — ожидаемые
+  находки мета-теста T148. Медленный тест не повторялся: он и используемый
+  им `terminate` после прогона 84,1 с не менялись.
+
+После ревью Polish №3: исправления двух дефектов `soak.sh` (2026-12-04; не
+ревью, вердикт ревью №3 — BLOCKED):
+
+- профильные прогоны Debug: `AddressNormalizationTests` (3) и
+  `SoakScriptTests` (10, в том числе 14 случаев сравнения адресов и два
+  варианта отмены загрузки — обычный и под `trap '' TERM`) — 0 упало;
+  процессов скрипта и подставных загрузок не осталось;
+- сценарий ревью на loopback с настоящим `curl`: скрипт под `trap '' TERM`,
+  сервер загрузки принимает соединение и ничего не отправляет; через 1,96 с
+  после SIGINT — код 130, обе загрузки `exit=143` с пометкой `stopped`,
+  загрузок не осталось;
+- короткий пробный прогон на loopback (фазы по 15 с, заглушка прокси и
+  локальный HTTP-сервер): 64 пробы без пропусков и ошибок, загрузки по
+  8 000 000 байт одним соединением за ~7,55 с, адреса `same`, файлы 0600;
+- полные прогоны Debug и Release — 914 тестов (наборы 227, 412, 15, 200, 60),
+  910 выполнено, 4 пропущено (медленный тест и три UI-теста), 0 упало,
+  0 предупреждений компилятора, код 0; два «known issue» — ожидаемые
+  находки мета-теста T148. Медленный тест не повторялся: он после прогона
+  84,1 с не менялся.
+
+T146, ручной запуск владельца и исправление цикла ожидания (2026-12-04):
+
+- `WPM_UI_TESTS=1 swift test -c release --filter LogWindowTimingTests`
+  (владелец, сеанс с экраном): заполнение хранилища — PASS;
+  `store_bytes=9920470 shown=false opened_s=10.070 budget_s=1.0` — FAIL;
+- диагностика (временная копия теста, удалена): окно, текст (515 558
+  символов) и контрольная запись — через 0,116 с; `occlusionState` без
+  `.visible` всё время цикла `RunLoop`; при разборе событий AppKit — через
+  ~0,15 с. Причина — цикл ожидания теста, а не приложение
+  (tdd-log.md, «T146: исходный FAIL…»);
+- после исправления цикла ожидания (`nextEvent` + `sendEvent`), полные
+  прогоны Debug и Release — 914 тестов (наборы 227, 412, 15, 200, 60),
+  910 выполнено, 4 пропущено (медленный тест и три UI-теста, в том числе
+  T146 без экрана), 0 упало, 0 предупреждений компилятора, код 0; два
+  «known issue» — ожидаемые находки мета-теста T148. Повторный ручной
+  запуск T146 — за владельцем.

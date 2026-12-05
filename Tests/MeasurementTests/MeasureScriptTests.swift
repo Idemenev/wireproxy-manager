@@ -119,6 +119,31 @@ import TestSupport
         #expect(indeterminate.summary["verdict"] == "INDETERMINATE")
     }
 
+    /// Регрессия (ревью Polish №1, замечание 5): SC-006 засчитывается по
+    /// утверждённой консервативной формуле — пик плюс вся очередь сокета,
+    /// 4 194 304 байт, не больше 50 000 000 байт. Граница — 45 805 696 байт.
+    @Test(arguments: [("closed", "reproducible"), ("closed", "acceptance"), ("quick", nil)] as [(String, String?)])
+    func theFootprintVerdictIncludesTheSocketQueueMargin(mode: String, profile: String?) throws {
+        let runs = mode == "quick" ? 1 : 3
+        func verdict(peak: Int) throws -> [String: String] {
+            let directory = try TemporaryDirectory(prefix: "wpm-measure")
+            try Self.writeRuns(
+                Array(repeating: Run(cpu: "0.100", lifetimeMax: peak, sampledMax: peak - 1_000_000), count: runs), mode: mode,
+                profile: profile, stamp: "20260101-000000", in: directory.url)
+            return try Self.evaluate(mode: mode, profile: profile, stamp: "20260101-000000", in: directory.url).summary
+        }
+        let atTheLimit = try verdict(peak: 45_805_696)
+        #expect(atTheLimit["footprint_result"] == "PASS")
+        #expect(atTheLimit["footprint_queue_margin_bytes"] == "4194304")
+        #expect(atTheLimit["worst_footprint_with_queue_margin_bytes"] == "50000000")
+        let overTheLimit = try verdict(peak: 45_805_697)
+        #expect(overTheLimit["footprint_result"] != "PASS")
+        #expect(overTheLimit["verdict"] != "PASS")
+        let reviewed = try verdict(peak: 47_000_000)
+        #expect(reviewed["footprint_result"] != "PASS")
+        #expect(reviewed["verdict"] != "PASS")
+    }
+
     @Test func quickShowsTheDifferenceWithoutDeclaringARegression() throws {
         let directory = try TemporaryDirectory(prefix: "wpm-measure")
         try Self.writeRuns([Run(cpu: "0.100", lifetimeMax: 20_000_000, sampledMax: 19_000_000)], mode: "quick", stamp: "20260101-000000", in: directory.url)

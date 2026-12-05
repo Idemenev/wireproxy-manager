@@ -130,11 +130,17 @@ CPU_RESULT="not checked"
 if [ -n "$CPU_BUDGET" ]; then
     if holds "$WORST_CPU <= $CPU_BUDGET"; then CPU_RESULT=PASS; else CPU_RESULT=FAIL; VERDICT=FAIL; fi
 fi
+# SC-006 — консервативная оценка, утверждённая владельцем 2026-12-04 (R-17,
+# T147): к пику прибавляется вся приёмная очередь сокета вывода, 4 МиБ. Входит
+# ли очередь в physical footprint, не проверялось — запас берётся всегда.
+QUEUE_MARGIN=4194304
 FOOTPRINT_RESULT="not checked"
+WORST_PEAK_WITH_MARGIN="none"
 if [ -n "$FOOTPRINT_BUDGET" ]; then
-    if [ "$WORST_PEAK" -le "$FOOTPRINT_BUDGET" ]; then
+    WORST_PEAK_WITH_MARGIN="$(( WORST_PEAK + QUEUE_MARGIN ))"
+    if [ "$WORST_PEAK_WITH_MARGIN" -le "$FOOTPRINT_BUDGET" ]; then
         FOOTPRINT_RESULT=PASS
-    elif [ "$WORST_SAMPLED" -le "$FOOTPRINT_BUDGET" ]; then
+    elif [ "$(( WORST_SAMPLED + QUEUE_MARGIN ))" -le "$FOOTPRINT_BUDGET" ]; then
         # Счётчик ядра выше бюджета, ежесекундные значения — нет: результат в зачёт не идёт (R-17).
         FOOTPRINT_RESULT=INDETERMINATE
         if [ "$VERDICT" = PASS ]; then VERDICT=INDETERMINATE; fi
@@ -203,6 +209,10 @@ fi
     echo "cpu_budget_percent=${CPU_BUDGET:-none}"
     echo "cpu_result=$CPU_RESULT"
     echo "footprint_budget_bytes=${FOOTPRINT_BUDGET:-none}"
+    if [ -n "$FOOTPRINT_BUDGET" ]; then
+        echo "footprint_queue_margin_bytes=$QUEUE_MARGIN"
+        echo "worst_footprint_with_queue_margin_bytes=$WORST_PEAK_WITH_MARGIN"
+    fi
     echo "footprint_result=$FOOTPRINT_RESULT"
     echo "burst_result=$BURST_RESULT"
     echo "comparison=$COMPARISON"

@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import Testing
 import TestSupport
+import WireproxyCore
 
 /// Проверка тестовой заглушки (contracts/process-launch.md, «Тестовая заглушка»):
 /// на неё опираются тесты запуска, остановки и принадлежности процесса.
@@ -11,12 +12,21 @@ import TestSupport
     struct Started {
         var process: Process
         var output: Pipe
+        /// Audit token, зафиксированный сразу после запуска; `nil` — заглушка уже
+        /// завершилась сама. Сигналы — только по нему.
+        var token: ProcessToken?
     }
+
+    /// Срок жизни заглушки без своего файла управления: если сигнал по токену
+    /// не отправлен, она завершится сама.
+    static let lifetime = #"{"run": {"exitAfterMilliseconds": 60000}}"#
 
     /// Запускает заглушку с явным окружением и конфигурацией через stdin.
     static func start(
         _ fake: FakeWireproxyInstallation, arguments: [String], environment: [String: String] = [:], input: Data = config
     ) throws -> Started {
+        let control = fake.directory.url.appendingPathComponent("fake-wireproxy.control.json")
+        if !FileManager.default.fileExists(atPath: control.path) { try fake.writeControl(Self.lifetime) }
         let process = Process()
         process.executableURL = fake.executableURL
         process.arguments = arguments
@@ -27,14 +37,16 @@ import TestSupport
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
         try process.run()
+        let token = try? TestProcessSignals.system.token(process.processIdentifier)
         stdin.fileHandleForWriting.write(input)
         try stdin.fileHandleForWriting.close()
-        return Started(process: process, output: output)
+        return Started(process: process, output: output, token: token)
     }
 
-    static func stop(_ process: Process) {
-        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
-        process.waitUntilExit()
+    /// Останавливает заглушку по токену запуска; без токена сигнала нет.
+    static func stop(_ started: Started) {
+        guard let token = started.token else { return }
+        TestProcessSignals.system.terminate(token)
     }
 
     static func waitForExit(_ process: Process, timeout: TimeInterval = 5) -> Bool {
@@ -83,7 +95,7 @@ import TestSupport
         try fake.writeControl(#"{"check": {"hang": true}}"#)
 
         let started = try Self.start(fake, arguments: ["-n", "-c", "/dev/stdin"])
-        defer { Self.stop(started.process) }
+        defer { Self.stop(started) }
 
         #expect(try fake.waitForJournal(count: 1).count == 1)
         #expect(!Self.waitForExit(started.process, timeout: 0.3))
@@ -92,7 +104,7 @@ import TestSupport
     @Test func runModeWaitsForInterruptAndExitsWithCodeZero() throws {
         let fake = try FakeWireproxyInstallation()
         let started = try Self.start(fake, arguments: ["-c", "/dev/stdin"])
-        defer { Self.stop(started.process) }
+        defer { Self.stop(started) }
 
         let entry = try #require(try fake.waitForJournal(count: 1).first)
         #expect(entry.mode == "run")
@@ -100,7 +112,7 @@ import TestSupport
         #expect(entry.environment.isEmpty)
         #expect(!Self.waitForExit(started.process, timeout: 0.2))
 
-        kill(started.process.processIdentifier, SIGINT)
+        #expect(TestProcessSignals.system.send(.interrupt, to: try #require(started.token)) == .delivered)
         #expect(Self.waitForExit(started.process))
         #expect(started.process.terminationReason == .exit)
         #expect(started.process.terminationStatus == 0)
@@ -111,7 +123,7 @@ import TestSupport
         try fake.writeControl(#"{"run": {"exitAfterMilliseconds": 50, "exitCode": 3}}"#)
 
         let started = try Self.start(fake, arguments: ["-c", "/dev/stdin"])
-        defer { Self.stop(started.process) }
+        defer { Self.stop(started) }
 
         #expect(Self.waitForExit(started.process))
         #expect(started.process.terminationReason == .exit)
@@ -123,7 +135,7 @@ import TestSupport
         try fake.writeControl(#"{"run": {"exitAfterMilliseconds": 50, "raiseSignal": 15}}"#)
 
         let started = try Self.start(fake, arguments: ["-c", "/dev/stdin"])
-        defer { Self.stop(started.process) }
+        defer { Self.stop(started) }
 
         #expect(Self.waitForExit(started.process))
         #expect(started.process.terminationReason == .uncaughtSignal)
@@ -135,13 +147,14 @@ import TestSupport
         try fake.writeControl(#"{"run": {"ignoreInterrupt": true}}"#)
 
         let started = try Self.start(fake, arguments: ["-c", "/dev/stdin"])
-        defer { Self.stop(started.process) }
+        defer { Self.stop(started) }
         _ = try fake.waitForJournal(count: 1)
 
-        kill(started.process.processIdentifier, SIGINT)
+        let token = try #require(started.token)
+        #expect(TestProcessSignals.system.send(.interrupt, to: token) == .delivered)
         #expect(!Self.waitForExit(started.process, timeout: 0.3))
 
-        kill(started.process.processIdentifier, SIGKILL)
+        #expect(TestProcessSignals.system.send(.kill, to: token) == .delivered)
         #expect(Self.waitForExit(started.process))
         #expect(started.process.terminationReason == .uncaughtSignal)
     }
@@ -150,8 +163,7 @@ import TestSupport
         let fake = try FakeWireproxyInstallation()
         try fake.writeControl(#"{"run": {"execPath": "/bin/sleep", "execArguments": ["30"]}}"#)
 
-        let started = try Self.start(fake, arguments: ["-c", "/dev/stdin"])
-        defer { Self.stop(started.process) }
+        var started = try Self.start(fake, arguments: ["-c", "/dev/stdin"])
         _ = try fake.waitForJournal(count: 1)
 
         // PID прежний, программа другая.
@@ -165,6 +177,10 @@ import TestSupport
         }
         #expect(current == "/bin/sleep")
         #expect(started.process.isRunning)
+        // После `exec` у экземпляра новый токен: он фиксируется сейчас. Программа
+        // `sleep 30` к тому же завершится сама.
+        started.token = try? TestProcessSignals.system.token(started.process.processIdentifier)
+        Self.stop(started)
     }
 
     // MARK: - HTTP-прокси заглушки
@@ -269,7 +285,7 @@ import TestSupport
         let fake = try FakeWireproxyInstallation()
         try fake.writeControl(#"{"run": {"httpProxy": "127.0.0.1:\#(reserved.port)"}}"#)
         let started = try Self.start(fake, arguments: ["-c", "/dev/stdin"])
-        defer { Self.stop(started.process) }
+        defer { Self.stop(started) }
 
         let plain = Self.exchange(
             port: reserved.port,
@@ -340,7 +356,7 @@ import TestSupport
         let fake = try FakeWireproxyInstallation()
         try fake.writeControl(#"{"run": {"proxies": [{"kind": "socks5", "address": "127.0.0.1:\#(port)"}]}}"#)
         let started = try Self.start(fake, arguments: ["-c", "/dev/stdin"])
-        defer { Self.stop(started.process) }
+        defer { Self.stop(started) }
 
         let client = try #require(Self.connectLoopback(port: port))
         defer { close(client) }
@@ -371,7 +387,7 @@ import TestSupport
             ]}}
             """#)
         let started = try Self.start(fake, arguments: ["-c", "/dev/stdin"])
-        defer { Self.stop(started.process) }
+        defer { Self.stop(started) }
         func basic(_ password: String) -> String { Data("wpm-test-user:\(password)".utf8).base64EncodedString() }
         let connect = "CONNECT localhost:\(origin.port) HTTP/1.1\r\nHost: localhost:\(origin.port)\r\n"
 
@@ -417,7 +433,7 @@ import TestSupport
             ]}}
             """#)
         let started = try Self.start(fake, arguments: ["-c", "/dev/stdin"])
-        defer { Self.stop(started.process) }
+        defer { Self.stop(started) }
 
         let client = try #require(Self.connectLoopback(port: silent))
         defer { close(client) }

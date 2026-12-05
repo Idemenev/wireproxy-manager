@@ -142,7 +142,7 @@ import WireproxySystem
         let deadline = Date().addingTimeInterval(3)
         while FakeWireproxyInstallation.processExists(entry.pid), Date() < deadline { usleep(10_000) }
         #expect(!FakeWireproxyInstallation.processExists(entry.pid))
-        FakeWireproxyInstallation.terminate(pid: entry.pid)
+        TestProcessSignals.system.terminateAll(startedFrom: fake.canonicalExecutablePath)
     }
 
     @Test func processThatCannotBeStartedIsReportedWithTheSystemError() throws {
@@ -169,9 +169,10 @@ import WireproxySystem
 
     static let hanging = #"{"check": {"hang": true}}"#
 
-    /// Завершает все процессы заглушки, оставшиеся после теста.
+    /// Завершает все процессы заглушки, оставшиеся после теста: по пути её
+    /// копии и audit token, без сигнала по PID из журнала.
     static func cleanUp(_ fake: FakeWireproxyInstallation) {
-        for entry in (try? fake.journal()) ?? [] { FakeWireproxyInstallation.terminate(pid: entry.pid) }
+        TestProcessSignals.system.terminateAll(startedFrom: fake.canonicalExecutablePath)
     }
 
     static func waitUntilIdle(_ runner: SystemPreflightRunner, timeout: TimeInterval = 5) -> Bool {
@@ -193,6 +194,8 @@ import WireproxySystem
         #expect(runner.run(Self.request(fake)) == .timedOut)
 
         let entry = try #require(try fake.journal().first)
+        // Процесс проверки жив и зависает: его токен фиксируется сейчас.
+        let hanging = try TestProcessSignals.system.token(entry.pid)
         // Без токена сигнал не отправляется: процесс работает и остаётся под наблюдением.
         #expect(inspector.tokenCalls == [entry.pid])
         #expect(sender.sent.isEmpty)
@@ -203,7 +206,7 @@ import WireproxySystem
         #expect(try fake.journal().count == 1)
 
         // Процесс завершился: проверка снова доступна.
-        FakeWireproxyInstallation.terminate(pid: entry.pid)
+        TestProcessSignals.system.terminate(hanging)
         #expect(Self.waitUntilIdle(runner))
         try fake.writeControl("{}")
         #expect(runner.run(Self.request(fake)) == .accepted)

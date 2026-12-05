@@ -127,9 +127,10 @@ final class AcceptanceStand: Sendable {
     /// PID процессов заглушки в рабочем режиме, по журналу.
     func runPIDs() throws -> [Int32] { try fake.journal().filter { $0.mode == "run" }.map(\.pid) }
 
-    /// Завершает все процессы заглушки, оставшиеся после теста.
+    /// Завершает все процессы заглушки, оставшиеся после теста: по пути её
+    /// копии и audit token, без сигнала по PID из журнала.
     func cleanUp() {
-        for entry in (try? fake.journal()) ?? [] { FakeWireproxyInstallation.terminate(pid: entry.pid) }
+        TestProcessSignals.system.terminateAll(startedFrom: fake.canonicalExecutablePath)
     }
 
     func eventually(_ timeout: Duration = .seconds(5), _ condition: @Sendable () async -> Bool) async -> Bool {

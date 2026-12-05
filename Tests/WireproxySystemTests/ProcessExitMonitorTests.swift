@@ -21,8 +21,12 @@ import WireproxySystem
 
     @Test func eventArrivesAfterTheExitOfAProcessAdoptedByPIDOne() throws {
         let fake = try FakeWireproxyInstallation()
+        // Срок жизни с запасом: заглушка, удочерённая PID 1, не останется после теста.
+        try fake.writeControl(#"{"run": {"exitAfterMilliseconds": 60000}}"#)
         let pid = try fake.launchDetached()
-        defer { FakeWireproxyInstallation.terminate(pid: pid) }
+        let signals = TestProcessSignals.system
+        let token = try signals.token(pid)
+        defer { signals.terminate(token) }
         let exits = Counter()
         let monitor = ProcessExitMonitor(pid: pid) { exits.increment() }
         defer { monitor.cancel() }
@@ -30,7 +34,7 @@ import WireproxySystem
         // Пока процесс жив, события нет.
         #expect(!exits.wait(for: 1, timeout: 0.3))
 
-        kill(pid, SIGINT)
+        #expect(signals.send(.interrupt, to: token) == .delivered)
         #expect(exits.wait(for: 1, timeout: 5))
         usleep(200_000)
         #expect(exits.count == 1)
@@ -40,7 +44,11 @@ import WireproxySystem
         let fake = try FakeWireproxyInstallation()
         try fake.writeControl(#"{"run": {"exitAfterMilliseconds": 300, "exitCode": 3}}"#)
         let pid = try fake.launchDetached()
-        defer { FakeWireproxyInstallation.terminate(pid: pid) }
+        // Заглушка завершается сама через 300 мс; сигнал — только если она ещё жива
+        // и её токен получен. Без токена сигнала нет.
+        let signals = TestProcessSignals.system
+        let token = try? signals.token(pid)
+        defer { if let token { signals.terminate(token) } }
         let exits = Counter()
         let monitor = ProcessExitMonitor(pid: pid) { exits.increment() }
         defer { monitor.cancel() }
@@ -51,8 +59,12 @@ import WireproxySystem
 
     @Test func processAlreadyGoneAtSubscriptionGivesTheEvent() throws {
         let fake = try FakeWireproxyInstallation()
+        // Срок жизни с запасом: заглушка, удочерённая PID 1, не останется после теста.
+        try fake.writeControl(#"{"run": {"exitAfterMilliseconds": 60000}}"#)
         let pid = try fake.launchDetached()
-        FakeWireproxyInstallation.terminate(pid: pid)
+        let signals = TestProcessSignals.system
+        let token = try signals.token(pid)
+        signals.terminate(token)
         #expect(!FakeWireproxyInstallation.processExists(pid))
         let exits = Counter()
 
@@ -66,21 +78,29 @@ import WireproxySystem
 
     @Test func cancelledSubscriptionGivesNoEvent() throws {
         let fake = try FakeWireproxyInstallation()
+        // Срок жизни с запасом: заглушка, удочерённая PID 1, не останется после теста.
+        try fake.writeControl(#"{"run": {"exitAfterMilliseconds": 60000}}"#)
         let pid = try fake.launchDetached()
-        defer { FakeWireproxyInstallation.terminate(pid: pid) }
+        let signals = TestProcessSignals.system
+        let token = try signals.token(pid)
+        defer { signals.terminate(token) }
         let exits = Counter()
         let monitor = ProcessExitMonitor(pid: pid) { exits.increment() }
 
         monitor.cancel()
-        FakeWireproxyInstallation.terminate(pid: pid)
+        signals.terminate(token)
 
         #expect(!exits.wait(for: 1, timeout: 0.5))
     }
 
     @Test func failureToGetProcessDetailsIsNotTakenForTheExit() throws {
         let fake = try FakeWireproxyInstallation()
+        // Срок жизни с запасом: заглушка, удочерённая PID 1, не останется после теста.
+        try fake.writeControl(#"{"run": {"exitAfterMilliseconds": 60000}}"#)
         let pid = try fake.launchDetached()
-        defer { FakeWireproxyInstallation.terminate(pid: pid) }
+        let signals = TestProcessSignals.system
+        let token = try signals.token(pid)
+        defer { signals.terminate(token) }
         let exits = Counter()
         let monitor = ProcessExitMonitor(pid: pid, lookup: { _ in .unavailable(systemErrorCode: EIO) }) { exits.increment() }
         defer { monitor.cancel() }
@@ -89,7 +109,7 @@ import WireproxySystem
         #expect(!exits.wait(for: 1, timeout: 0.5))
 
         // Настоящее завершение по-прежнему приходит, один раз.
-        kill(pid, SIGINT)
+        #expect(signals.send(.interrupt, to: token) == .delivered)
         #expect(exits.wait(for: 1, timeout: 5))
         usleep(200_000)
         #expect(exits.count == 1)

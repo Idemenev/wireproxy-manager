@@ -70,7 +70,9 @@ package enum InstanceAccess {
             close(directory)
             return .failure(Refusal(defect))
         }
-        let file = openat(directory, "instance.json", O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        // Без ожидания: FIFO на месте записи не задерживает открытие; тип
+        // проверяется по тому же дескриптору ниже (`recordDefect`).
+        let file = openat(directory, "instance.json", O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard file >= 0 else {
             let code = errno
             close(directory)

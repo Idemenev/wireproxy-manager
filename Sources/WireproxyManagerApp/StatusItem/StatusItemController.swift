@@ -50,10 +50,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         item.button?.image = image
         item.button?.setAccessibilityLabel(model.icon.accessibilityDescription)
 
-        items.status.title = model.statusLine
-        items.notice.title = model.noticeLine ?? ""
+        Self.setInformation(model.statusLine, of: items.status)
+        Self.setInformation(model.noticeLine ?? "", of: items.notice)
         items.notice.isHidden = model.noticeLine == nil
-        items.hint.title = model.hintLine ?? ""
+        Self.setInformation(model.hintLine ?? "", of: items.hint, secondary: true)
         items.hint.isHidden = model.hintLine == nil
         showProxyLines(model.proxyLines, in: items)
         showMetrics(model.metricsLine, in: items)
@@ -66,10 +66,25 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         items.quit.isEnabled = model.commands.quit
     }
 
+    /// Информационная строка меню. Пункт неактивен — команды у него нет, — но
+    /// текст задан цветом обычного текста (`labelColor`), а пояснения —
+    /// `secondaryLabelColor`, а не цветом неактивного пункта: замечание о
+    /// низкой контрастности по итогам T143.
+    static func setInformation(_ text: String, of item: NSMenuItem, secondary: Bool = false) {
+        item.title = text
+        item.attributedTitle = NSAttributedString(
+            string: text,
+            attributes: [
+                .font: NSFont.menuFont(ofSize: 0),
+                .foregroundColor: secondary ? NSColor.secondaryLabelColor : NSColor.labelColor,
+            ])
+    }
+
     /// Строка показателей: значки SF Symbols и значения с единицами в одну
     /// строку (contracts/ui.md). Символы монохромные, системного цвета и одного
     /// размера; цифры одинаковой ширины, чтобы значения не прыгали при
-    /// обновлении. Для VoiceOver — текстовая подпись целиком.
+    /// обновлении. Цвет — `labelColor`, как у других информационных строк. Для
+    /// VoiceOver — текстовая подпись целиком.
     private func showMetrics(_ line: MenuModel.MetricsLine?, in items: MenuItems) {
         items.metricsStart.isHidden = line == nil
         items.metrics.isHidden = line == nil
@@ -81,7 +96,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     static func metricsTitle(_ line: MenuModel.MetricsLine) -> NSAttributedString {
         let size = NSFont.menuFont(ofSize: 0).pointSize
         let font = NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular)
-        let color = NSColor.secondaryLabelColor
+        let color = NSColor.labelColor
         let symbols = NSImage.SymbolConfiguration(pointSize: size, weight: .regular).applying(.init(paletteColors: [color]))
         let text: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
         let title = NSMutableAttributedString()
@@ -107,9 +122,11 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             // Строки состояния — неактивные пункты; пояснение — с отступом под своей строкой.
             let title = NSMenuItem(title: line.text, action: nil, keyEquivalent: "")
             title.isEnabled = false
+            Self.setInformation(line.text, of: title)
             guard let detail = line.detail else { return [title] }
             let note = NSMenuItem(title: detail, action: nil, keyEquivalent: "")
             note.isEnabled = false
+            Self.setInformation(detail, of: note, secondary: true)
             note.indentationLevel = 1
             return [title, note]
         }

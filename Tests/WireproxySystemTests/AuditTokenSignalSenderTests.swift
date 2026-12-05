@@ -6,6 +6,9 @@ import WireproxySystem
 
 /// Сигналы по audit token на настоящих процессах заглушки (R-08).
 @Suite struct AuditTokenSignalSenderTests {
+    /// Срок жизни заглушки с запасом: если сигнал по токену не отправлен, она завершится сама.
+    static let lifetime = #"{"run": {"exitAfterMilliseconds": 60000}}"#
+
     static func waitForExit(_ process: Process, timeout: TimeInterval = 5) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while process.isRunning, Date() < deadline { usleep(5000) }
@@ -14,10 +17,11 @@ import WireproxySystem
 
     @Test func interruptByTokenReachesTheProcess() throws {
         let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.lifetime)
         let process = try fake.launch()
-        defer { FakeWireproxyInstallation.terminate(pid: process.processIdentifier) }
-        _ = try fake.waitForJournal(count: 1)
         let token = try SystemProcessInspector().token(forPID: process.processIdentifier).get()
+        defer { TestProcessSignals.system.terminate(token) }
+        _ = try fake.waitForJournal(count: 1)
 
         #expect(AuditTokenSignalSender().send(.interrupt, to: token) == .delivered)
 
@@ -28,11 +32,11 @@ import WireproxySystem
 
     @Test func killByTokenEndsAProcessThatIgnoresInterrupt() throws {
         let fake = try FakeWireproxyInstallation()
-        try fake.writeControl(#"{"run": {"ignoreInterrupt": true}}"#)
+        try fake.writeControl(#"{"run": {"ignoreInterrupt": true, "exitAfterMilliseconds": 60000}}"#)
         let process = try fake.launch()
-        defer { FakeWireproxyInstallation.terminate(pid: process.processIdentifier) }
-        _ = try fake.waitForJournal(count: 1)
         let token = try SystemProcessInspector().token(forPID: process.processIdentifier).get()
+        defer { TestProcessSignals.system.terminate(token) }
+        _ = try fake.waitForJournal(count: 1)
         let sender = AuditTokenSignalSender()
 
         #expect(sender.send(.interrupt, to: token) == .delivered)
@@ -46,10 +50,11 @@ import WireproxySystem
 
     @Test func tokenWithAWrongPIDVersionIsRefusedAndTheProcessKeepsRunning() throws {
         let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.lifetime)
         let process = try fake.launch()
-        defer { FakeWireproxyInstallation.terminate(pid: process.processIdentifier) }
-        _ = try fake.waitForJournal(count: 1)
         let token = try SystemProcessInspector().token(forPID: process.processIdentifier).get()
+        defer { TestProcessSignals.system.terminate(token) }
+        _ = try fake.waitForJournal(count: 1)
         var stale = token
         stale.pidVersion = token.pidVersion &- 1
         stale.words[7] = UInt32(bitPattern: stale.pidVersion)
@@ -68,10 +73,11 @@ import WireproxySystem
 
     @Test func signalAfterTheProcessExitedReportsNoSuchProcess() throws {
         let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.lifetime)
         let process = try fake.launch()
-        _ = try fake.waitForJournal(count: 1)
         let token = try SystemProcessInspector().token(forPID: process.processIdentifier).get()
-        FakeWireproxyInstallation.terminate(pid: process.processIdentifier)
+        _ = try fake.waitForJournal(count: 1)
+        TestProcessSignals.system.terminate(token)
         process.waitUntilExit()
 
         #expect(AuditTokenSignalSender().send(.interrupt, to: token) == .noSuchProcess)
@@ -80,9 +86,10 @@ import WireproxySystem
 
     @Test func tokenOfAProcessAdoptedByPIDOneWorks() throws {
         let fake = try FakeWireproxyInstallation()
+        try fake.writeControl(Self.lifetime)
         let pid = try fake.launchDetached()
-        defer { FakeWireproxyInstallation.terminate(pid: pid) }
         let token = try SystemProcessInspector().token(forPID: pid).get()
+        defer { TestProcessSignals.system.terminate(token) }
 
         #expect(AuditTokenSignalSender().send(.interrupt, to: token) == .delivered)
 

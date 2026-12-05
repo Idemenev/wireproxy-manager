@@ -117,9 +117,11 @@ import WireproxySystem
         case .silent: fields.append(#""silent": true"#)
         case .closed: fields.append(#""closed": true"#)
         }
-        try fake.writeControl(#"{"run": {"proxies": [{\#(fields.joined(separator: ", "))}]}}"#)
+        // Срок жизни с запасом: если сигнал по токену не отправлен, заглушка завершится сама.
+        try fake.writeControl(#"{"run": {"proxies": [{\#(fields.joined(separator: ", "))}], "exitAfterMilliseconds": 60000}}"#)
         let process = try fake.launch()
-        defer { FakeWireproxyInstallation.terminate(pid: process.processIdentifier) }
+        let launched = try TestProcessSignals.system.token(process.processIdentifier)
+        defer { TestProcessSignals.system.terminate(launched) }
         _ = try fake.waitForJournal(count: 1)
         // До записи первого соединения заглушка прокси сама соединений не принимала.
         let known = proxy == .closed ? 0 : 1
@@ -463,15 +465,19 @@ import WireproxySystem
         // Прокси отвечает, туннель установлен, а цель за ним молчит: срок общий.
         let silent = try FakeWireproxyInstallation()
         let targetPort = try Self.freePort()
-        try silent.writeControl(#"{"run": {"proxies": [{"kind": "http", "address": "127.0.0.1:\#(targetPort)", "silent": true}]}}"#)
+        try silent.writeControl(
+            #"{"run": {"proxies": [{"kind": "http", "address": "127.0.0.1:\#(targetPort)", "silent": true}], "exitAfterMilliseconds": 60000}}"#)
         let target = try silent.launch()
-        defer { FakeWireproxyInstallation.terminate(pid: target.processIdentifier) }
+        let targetToken = try TestProcessSignals.system.token(target.processIdentifier)
+        defer { TestProcessSignals.system.terminate(targetToken) }
         Self.waitForListener(port: targetPort)
         let fake = try FakeWireproxyInstallation()
         let proxyPort = try Self.freePort()
-        try fake.writeControl(#"{"run": {"proxies": [{"kind": "socks5", "address": "127.0.0.1:\#(proxyPort)"}]}}"#)
+        try fake.writeControl(
+            #"{"run": {"proxies": [{"kind": "socks5", "address": "127.0.0.1:\#(proxyPort)"}], "exitAfterMilliseconds": 60000}}"#)
         let proxy = try fake.launch()
-        defer { FakeWireproxyInstallation.terminate(pid: proxy.processIdentifier) }
+        let proxyToken = try TestProcessSignals.system.token(proxy.processIdentifier)
+        defer { TestProcessSignals.system.terminate(proxyToken) }
         Self.waitForListener(port: proxyPort)
 
         let probe = TunnelProbe(trust: .anchors([try TestCertificate.trusted.get().rootDER]))

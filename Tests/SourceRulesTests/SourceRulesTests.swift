@@ -266,6 +266,38 @@ enum SourceRules {
         #expect(violations.isEmpty, "\(violations.map(\.description).joined(separator: "\n"))")
     }
 
+    /// Подтверждающий (T149): правила охватывают каждый каталог итогового
+    /// состава `Sources/`, включая хранилище логов, окно логов и показатели, —
+    /// и действуют в них так же, как в остальном коде.
+    @Test func everySourceDirectoryIsScanned() throws {
+        let files = try SourceRules.repositorySources()
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let enumerator = FileManager.default.enumerator(at: root.appendingPathComponent("Sources"), includingPropertiesForKeys: nil)
+        var directories = Set<String>()
+        while let url = enumerator?.nextObject() as? URL {
+            guard url.pathExtension == "swift" else { continue }
+            directories.insert(String(url.deletingLastPathComponent().path.dropFirst(root.path.count + 1)) + "/")
+        }
+        for directory in directories.sorted() {
+            #expect(files.contains { $0.path.hasPrefix(directory) }, "\(directory) is not scanned")
+        }
+        for directory in [
+            "Sources/WireproxyCore/Metrics/", "Sources/WireproxyCore/Logs/", "Sources/WireproxySystem/LogStorage/",
+            "Sources/WireproxySystem/ProcessInspection/", "Sources/WireproxyManagerApp/LogWindow/", "Sources/wpm-measure/",
+        ] {
+            #expect(directories.contains(directory), "\(directory) is missing from the source tree")
+        }
+
+        // В каталоге показателей сеть, запись на диск и сигнал по PID — нарушения;
+        // запись в хранилище логов допустима только в нём.
+        let metrics = "Sources/WireproxyCore/Metrics/Example.swift"
+        for line in ["let session = URLSession.shared", "try data.write(to: url)", "kill(pid, SIGKILL)"] {
+            #expect(!SourceRules.violations(in: [(metrics, line)]).isEmpty, "\(line)")
+        }
+        #expect(SourceRules.violations(in: [("Sources/WireproxySystem/LogStorage/Example.swift", "try data.write(to: url)")]).isEmpty)
+    }
+
     @Test func stateBehindAMutexIsReportedForTheInventory() throws {
         let sources = try SourceRules.repositorySources()
         let violations = SourceRules.hiddenStateViolations(in: sources)

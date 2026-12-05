@@ -1,0 +1,4 @@
+source=screen recording frame timestamps (no clock in frame); see t152-measurements.md, decision 4
+run=1 first_update_s=0.98 first_update_upper_bound_s=1.27 update_periods_s=5.000-5.002 periods=13 result=PASS
+run=2 first_update_s=0.98 first_update_upper_bound_s=1.03 update_periods_s=4.983-5.017 periods=76 result=PASS
+run=3 first_update_s=0.98 first_update_upper_bound_s=1.20 update_periods_s=5.000-5.002 periods=8 result=PASS

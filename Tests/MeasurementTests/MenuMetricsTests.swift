@@ -82,7 +82,7 @@ final class MenuMetricsRecorder: NSObject, NSMenuDelegate {
     @MainActor
     @Test(.enabled(if: ProcessInfo.processInfo.environment["WPM_UI_TESTS"] == "1"))
     func metricsOfAKnownStubArriveWhileTheStatusMenuIsOpen() throws {
-        // Заглушка — собственный процесс теста с маркером экземпляра; завершается по своему PID.
+        // Заглушка — собственный процесс теста с маркером экземпляра; завершается по audit token.
         let fake = try FakeWireproxyInstallation()
         // Срок жизни с запасом (тест идёт около 20 секунд): без audit token заглушка завершится сама.
         try fake.writeControl(#"{"run": {"cpuShare": 0.5, "holdBytes": \#(Self.held), "exitAfterMilliseconds": 90000}}"#)
