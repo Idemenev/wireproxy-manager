@@ -1,9 +1,21 @@
-# Wireproxy Manager v0.1.0 — установка и обновление
+# Wireproxy Manager v0.2.0 — установка и обновление
 
-Сборка: тег `v0.1.0` (коммит `1339151`), `Scripts/make-app.sh` в чистом
-рабочем дереве тега. Бандл `WireproxyManager.app`: `local.wireproxy-manager`,
-версия 0.1.0 (1), arm64, macOS 27 и новее, локальная подпись (ad-hoc) с
-hardened runtime, без entitlements. SHA-256 исполняемого файла:
+Сборка: тег `v0.2.0`, `Scripts/make-app.sh` в чистом рабочем дереве тега,
+результат — `build/release/v0.2.0/WireproxyManager.app`. Бандл:
+`local.wireproxy-manager`, версия 0.2.0 (2), arm64, macOS 27 и новее,
+локальная подпись (ad-hoc) с hardened runtime, без entitlements.
+
+Новое в 0.2.0:
+
+- при запуске Manager wireproxy запускается сам, если пути к исполняемому
+  файлу и конфигурации заданы; Stop не запоминается — при следующем запуске
+  Manager прокси снова запускается
+  ([003-auto-start](specs/003-auto-start/spec.md));
+- значок приложения и значок в строке меню
+  ([002-amnezia-icons](specs/002-amnezia-icons/spec.md)).
+
+Предыдущая версия: v0.1.0 — тег `v0.1.0` (коммит `1339151`), версия 0.1.0
+(1), SHA-256 исполняемого файла
 `97f2de02abb59079415fcc57a675b8e08a7b48941bc9d959b00a74915c625587`.
 
 ## Что сохраняется
@@ -24,9 +36,9 @@ hardened runtime, без entitlements. SHA-256 исполняемого файл
 
 - Одновременно работает только одна копия приложения: вторая завершается и
   работающую не трогает. Поэтому старую копию нужно закрыть до запуска новой.
-- Quit останавливает управляемый wireproxy: между Quit старой копии и Start в
-  новой туннеля нет — обычно несколько секунд. Если через туннель работает
-  Claude или браузер, на это время ничего не отправлять.
+- Quit останавливает управляемый wireproxy: между Quit старой копии и запуском
+  прокси в новой туннеля нет — обычно несколько секунд. Если через туннель
+  работает Claude или браузер, на это время ничего не отправлять.
 - Подпись локальная, не Developer ID: `spctl` бандл отклоняет. Это не мешает
   запуску, пока у файлов нет атрибута карантина: копировать бандл только
   командой `ditto`, без браузера, AirDrop и почты. Если карантин всё же
@@ -43,14 +55,14 @@ hardened runtime, без entitlements. SHA-256 исполняемого файл
    `~/Applications/WireproxyManager.app` уже есть — это обновление (ниже).
 
    ```bash
-   mkdir -p ~/Applications && ditto build/release/v0.1.0/WireproxyManager.app ~/Applications/WireproxyManager.app
+   mkdir -p ~/Applications && ditto build/release/v0.2.0/WireproxyManager.app ~/Applications/WireproxyManager.app
    ```
 
 2. Проверить копию — ожидается `valid on disk`, `satisfies its Designated
-   Requirement` и `0.1.0`:
+   Requirement`, затем `0.2.0` и `2`:
 
    ```bash
-   codesign --verify --deep --strict --verbose=2 ~/Applications/WireproxyManager.app; /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' ~/Applications/WireproxyManager.app/Contents/Info.plist
+   codesign --verify --deep --strict --verbose=2 ~/Applications/WireproxyManager.app; /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' ~/Applications/WireproxyManager.app/Contents/Info.plist
    ```
 
 3. Переключение (туннель прерывается на несколько секунд). В меню работающего
@@ -76,16 +88,19 @@ hardened runtime, без entitlements. SHA-256 исполняемого файл
    ps -o pid=,command= -p "$(pgrep -x WireproxyManager)"
    ```
 
-5. В меню: `Process: Stopped`, Start доступна — настройки сохранились (пути
-   видны в Settings…). Выбрать Start; оба прокси — `Available`. В View Logs
-   видны прежние записи.
+5. Start выбирать не нужно: если пути заданы, прокси запускается сам —
+   `Starting`, затем `Running`, оба прокси — `Available`. Это и подтверждает,
+   что настройки сохранились (пути видны в Settings…). В View Logs видны
+   прежние записи. Если пути не заданы — `Process: Stopped` и подсказка
+   выбрать файлы в Settings….
 
 Копию в `build/` больше не запускать; она остаётся запасной. После перехода
 на `~/Applications` пересборка `Scripts/make-app.sh` в репозитории
 работающее приложение не затрагивает.
 
 Автозапуск при входе — по желанию, средствами системы: System Settings →
-General → Login Items → `+` → `~/Applications/WireproxyManager.app`.
+General → Login Items → `+` → `~/Applications/WireproxyManager.app`. С 0.2.0
+вместе с Manager запускается и прокси.
 
 ## Обновление до новой версии
 
@@ -114,7 +129,9 @@ General → Login Items → `+` → `~/Applications/WireproxyManager.app`.
    rm -r ~/Applications/WireproxyManager.app && ditto build/release/vX.Y.Z/WireproxyManager.app ~/Applications/WireproxyManager.app
    ```
 
-6. Запустить, проверить путь и версию (шаги 4 и 2 установки), выбрать Start.
+6. Запустить, проверить путь и версию (шаги 4 и 2 установки). Начиная с
+   0.2.0 Start выбирать не нужно: дождаться `Running` и `Available` (шаг 5
+   установки).
 
 **Откат**: Quit; проверить, что приложения и прокси нет; заменить бандл
 сохранённой копией:
@@ -123,5 +140,5 @@ General → Login Items → `+` → `~/Applications/WireproxyManager.app`.
 rm -r ~/Applications/WireproxyManager.app && ditto ~/wpm-app-backup/WireproxyManager-<версия>.app ~/Applications/WireproxyManager.app
 ```
 
-Затем запустить и выбрать Start. Настройки и логи при обновлении и откате
-не трогаются.
+Затем запустить; в версии 0.1.0 прокси сам не запускается — выбрать Start.
+Настройки и логи при обновлении и откате не трогаются.
