@@ -31,8 +31,10 @@ swift build -c release ${BUILD_OPTIONS[@]+"${BUILD_OPTIONS[@]}"} --product "$PRO
 BINARY="$(swift build -c release ${BUILD_OPTIONS[@]+"${BUILD_OPTIONS[@]}"} --show-bin-path)/$PRODUCT"
 
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$ROOT/App/Info.plist" "$APP/Contents/Info.plist"
+# Иконка приложения и значок строки меню (specs/002-amnezia-icons).
+cp "$ROOT/App/AppIcon.icns" "$ROOT/App/MenuBarIcon.png" "$ROOT/App/MenuBarIcon@2x.png" "$APP/Contents/Resources/"
 if [ -n "$BUNDLE_ID" ]; then
     /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $BUNDLE_ID" "$APP/Contents/Info.plist"
 

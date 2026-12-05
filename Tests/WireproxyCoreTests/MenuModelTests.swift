@@ -138,20 +138,22 @@ import WireproxyCore
     }
 
     @Test func everyIconHasItsSymbolAndVoiceOverDescription() {
-        let expected: [IconState: (String, String)] = [
-            .stopped: ("circle", "Wireproxy stopped"),
-            .checking: ("circle.dotted", "Wireproxy running, checking connection"),
-            .available: ("checkmark.circle.fill", "Wireproxy running, connection available"),
-            .unavailable: ("exclamationmark.triangle.fill", "Wireproxy running, connection unavailable"),
-            .checkUnavailable: ("questionmark.circle", "Wireproxy running, connection check unavailable"),
-            .failed: ("xmark.octagon.fill", "Wireproxy failed"),
+        // Таблица значков — specs/002-amnezia-icons/contracts/ui.md.
+        let expected: [IconState: (IconGlyph, Bool, String)] = [
+            .stopped: (.logo, true, "Wireproxy stopped"),
+            .checking: (.symbol("circle.dotted"), false, "Wireproxy running, checking connection"),
+            .available: (.logo, false, "Wireproxy running, connection available"),
+            .unavailable: (.symbol("exclamationmark.triangle.fill"), false, "Wireproxy running, connection unavailable"),
+            .checkUnavailable: (.symbol("questionmark.circle"), false, "Wireproxy running, connection check unavailable"),
+            .failed: (.symbol("xmark.octagon.fill"), false, "Wireproxy failed"),
         ]
         for icon in IconState.allCases {
-            #expect(icon.symbolName == expected[icon]?.0)
-            #expect(icon.accessibilityDescription == expected[icon]?.1)
+            #expect(icon.glyph == expected[icon]?.0)
+            #expect(icon.isDimmed == expected[icon]?.1)
+            #expect(icon.accessibilityDescription == expected[icon]?.2)
         }
-        // Шесть различимых состояний.
-        #expect(Set(IconState.allCases.map(\.symbolName)).count == 6)
+        // Шесть различимых состояний: пара «вид значка, приглушение» у каждого своя.
+        #expect(Set(IconState.allCases.map { [AnyHashable($0.glyph), AnyHashable($0.isDimmed)] }).count == 6)
     }
 
     // MARK: - Строки прокси (FR-023, FR-024, FR-073, US1-40)
