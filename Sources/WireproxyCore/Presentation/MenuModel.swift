@@ -161,18 +161,27 @@ extension MenuModel {
     }
 }
 
+/// Вид значка в строке меню: логотип из ресурсов приложения либо символ
+/// SF Symbols (specs/002-amnezia-icons/contracts/ui.md).
+public enum IconGlyph: Sendable, Hashable {
+    case logo
+    case symbol(String)
+}
+
 extension IconState {
-    /// Символ SF Symbols значка (contracts/ui.md).
-    public var symbolName: String {
+    /// Вид значка (specs/002-amnezia-icons/contracts/ui.md).
+    public var glyph: IconGlyph {
         switch self {
-        case .stopped: "circle"
-        case .checking: "circle.dotted"
-        case .available: "checkmark.circle.fill"
-        case .unavailable: "exclamationmark.triangle.fill"
-        case .checkUnavailable: "questionmark.circle"
-        case .failed: "xmark.octagon.fill"
+        case .stopped, .available: .logo
+        case .checking: .symbol("circle.dotted")
+        case .unavailable: .symbol("exclamationmark.triangle.fill")
+        case .checkUnavailable: .symbol("questionmark.circle")
+        case .failed: .symbol("xmark.octagon.fill")
         }
     }
+
+    /// Значок показывается приглушённым: только у остановленного процесса.
+    public var isDimmed: Bool { self == .stopped }
 
     /// Описание значка для VoiceOver (contracts/ui.md).
     public var accessibilityDescription: String {
