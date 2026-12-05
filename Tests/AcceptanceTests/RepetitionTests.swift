@@ -157,12 +157,18 @@ import WireproxySystem
         let composition: Composition = try #require(Inventory.stored("composition", of: delegate))
         // Адрес проверки — имя, которое не разрешается нигде: наружу запросов нет.
         stand.settings.set("https://check.wpm-test.invalid/generate_204", for: .checkURL)
+        // Сборка выполняет Start (003, FR-001). Пути сняты до сборки: процесс
+        // запускает команда Start этого теста, как и прежде.
+        let paths = (stand.settings.string(for: .binaryPath), stand.settings.string(for: .configPath))
+        stand.settings.set(nil, for: .binaryPath)
+        stand.settings.set(nil, for: .configPath)
         composition.assemble(directory: stand.directory, store: stand.settings)
         let supervisor: Supervisor = try #require(Inventory.stored("supervisor", of: composition))
         let scheduler: CheckScheduler = try #require(Inventory.stored("scheduler", of: composition))
         let metrics: MetricsSession = try #require(Inventory.stored("metrics", of: composition))
         let logStore: SegmentedLogStore = try #require(Inventory.stored("logStore", of: composition))
         let logFeed: LogFeed = try #require(Inventory.stored("logFeed", of: composition))
+        let startup: Task<CommandResult, Never> = try #require(Inventory.stored("startup", of: composition))
         func state() async -> Report { await Self.state(delegate, supervisor, scheduler) }
         func settled() async -> Bool { await stand.eventually { await scheduler.run == nil } }
         /// Проверки нет, таймеров окна и срока нет: остался только период.
@@ -173,6 +179,10 @@ import WireproxySystem
             }
         }
 
+        // Пути возвращаются после конца Start, поставленного сборкой: без путей он отклонён.
+        #expect(await startup.value == .rejected)
+        stand.settings.set(paths.0, for: .binaryPath)
+        stand.settings.set(paths.1, for: .configPath)
         #expect(await stand.eventually { await supervisor.start() == .accepted })
         #expect(await stand.eventually { await supervisor.status.process == .running })
         #expect(await stand.eventually { await scheduler.schedule.lastResult != nil })

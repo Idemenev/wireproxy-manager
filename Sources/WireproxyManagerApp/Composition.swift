@@ -29,6 +29,10 @@ package final class Composition {
     private var connectivity = ShownConnectivity()
     /// Выход запрошен командой Quit, а не системой (R-21).
     private var quitRequestedByUser = false
+    /// Команда Start, поставленная сборкой: восстановление управления и
+    /// автоматический запуск (FR-001 003). Приложение её не ждёт; тесты ждут
+    /// её конца, прежде чем проверять итог.
+    private var startup: Task<CommandResult, Never>?
 
     func start() {
         // Обычная сборка всегда использует штатный каталог приложения: иначе
@@ -86,7 +90,7 @@ package final class Composition {
 
     /// Собирает истории 1 — 3: настройки, хранилище логов, супервизор,
     /// планировщик проверок соединения, значок с меню, окно логов,
-    /// восстановление управления.
+    /// восстановление управления и автоматический запуск.
     /// Каталог приложения и хранилище настроек передаются параметрами: тест
     /// обхода состояния (R-19) собирает ту же композицию во временном каталоге.
     package func assemble(directory: AppDirectory, store: any SettingsStore) {
@@ -143,11 +147,12 @@ package final class Composition {
         // Выход из сна: прежний результат устарел, проверка — через 5 секунд (FR-029).
         wakeObserver = WakeObserver { Task { await scheduler.systemDidWake() } }
         refreshMenu()
+        // Восстановление управления и автоматический запуск при запуске
+        // приложения: команда Start сама начинается с проверки прежнего
+        // экземпляра (FR-013 MVP, FR-001 003).
+        startup = Task { await supervisor.start() }
         #if WPM_TEST_BUILD
         installTestBuildAids(directory: directory, supervisor: supervisor)
-        #else
-        // Восстановление управления при запуске приложения (FR-013).
-        Task { await supervisor.recover() }
         #endif
     }
 
@@ -260,8 +265,10 @@ extension Composition {
         fflush(stdout)
 
         let arguments = CommandLine.arguments
+        let startup = startup
         Task {
-            await supervisor.recover()
+            // Команды из аргументов — после команды Start, поставленной сборкой.
+            _ = await startup?.value
             if arguments.contains("--test-start") { _ = await supervisor.start() }
             if arguments.contains("--test-restart") { _ = await supervisor.restart() }
             if arguments.contains("--test-stop") { _ = await supervisor.stop() }

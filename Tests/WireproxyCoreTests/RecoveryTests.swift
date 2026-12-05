@@ -288,6 +288,24 @@ import WireproxyCore
         #expect(h.sender.sent.isEmpty)
     }
 
+    /// Подтверждающий (003, T003): автоматический запуск при запуске Manager —
+    /// это команда Start без предварительного восстановления; при
+    /// неподтверждаемом прежнем экземпляре она ничего не запускает (FR-004).
+    @Test func startWithoutRecoveryDoesNotLaunchWhenThePreviousInstanceIsUnverifiable() async {
+        let h = Harness()
+        h.store.setContent(.unavailable)
+        Self.processIsRunning(h)
+
+        #expect(await h.supervisor.start() == .rejected)
+
+        #expect(await h.status.notice == .previousProcessUnverifiable)
+        #expect(await h.status.process == .stopped)
+        #expect(h.launcher.launches.isEmpty)
+        #expect(h.preflight.requests.isEmpty)
+        #expect(h.store.content == .unavailable)
+        #expect(h.sender.sent.isEmpty)
+    }
+
     @Test func recordFoundOnlyAtTheStartCommandIsHandledTheSameWay() async {
         // Восстановление при запуске приложения не вызывалось: проверка идёт перед командой Start.
         let h = Harness()

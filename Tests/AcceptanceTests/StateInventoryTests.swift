@@ -69,7 +69,7 @@ import WireproxySystem
         "Composition": [
             // Копия последнего состояния, опубликованного супервизором: по ней строится меню.
             "status": .processState,
-            "quitRequestedByUser": .operation,
+            "quitRequestedByUser": .operation, "startup": .operation,
             "instanceLock": .component, "statusItem": .component, "settingsWindow": .component,
             "logStore": .component, "logFeed": .component, "logWindow": .component, "metrics": .component,
             "supervisor": .actor, "settingsStore": .settings,
@@ -307,6 +307,9 @@ import WireproxySystem
         "Composition.quitRequestedByUser": .init(
             purpose: "выход запрошен командой Quit, а не системой (R-21)",
             bound: "одно значение; выставляется и снимается при обработке одной команды Quit"),
+        "Composition.startup": .init(
+            purpose: "команда Start, поставленная сборкой: восстановление управления и автоматический запуск (FR-001 003)",
+            bound: "одна задача на запуск приложения; после конца хранит только итог команды"),
     ]
 
     /// Системные дескрипторы ожидания: данных приложения не содержат и не обходятся.
@@ -730,9 +733,15 @@ import WireproxySystem
 
         // Адрес проверки в тесте — имя, которое не разрешается нигде: наружу запросов нет.
         stand.settings.set("https://check.wpm-test.invalid/generate_204", for: .checkURL)
+        // Сборка выполняет Start (003, FR-001). Пути сняты до сборки: процесс
+        // запускает команда Start этого теста, как и прежде.
+        let paths = (stand.settings.string(for: .binaryPath), stand.settings.string(for: .configPath))
+        stand.settings.set(nil, for: .binaryPath)
+        stand.settings.set(nil, for: .configPath)
         composition.assemble(directory: stand.directory, store: stand.settings)
         let supervisor: Supervisor = try #require(Self.stored("supervisor", of: composition))
         let scheduler: CheckScheduler = try #require(Self.stored("scheduler", of: composition))
+        let assemblyStart: Task<CommandResult, Never> = try #require(Self.stored("startup", of: composition))
         /// Копия состояния в композиции догнала состояние супервизора.
         func shows(_ state: ProcessState) async -> Bool {
             await stand.eventually {
@@ -759,7 +768,10 @@ import WireproxySystem
         let idle = await Self.inspect(scheduler, at: "assembly")
         #expect(idle.collections["proxies"] == 0 && idle.present["run"] == false && idle.present["nextTimer"] == false)
 
-        // Start принимается, когда восстановление управления, начатое сборкой, окончено.
+        // Пути возвращаются после конца Start, поставленного сборкой: без путей он отклонён.
+        #expect(await assemblyStart.value == .rejected)
+        stand.settings.set(paths.0, for: .binaryPath)
+        stand.settings.set(paths.1, for: .configPath)
         #expect(await stand.eventually { await supervisor.start() == .accepted })
         #expect(await shows(.running))
         let running = Self.inspect(object: delegate, at: "Start")
