@@ -3,7 +3,9 @@
 Сборка: тег `v0.2.0`, `Scripts/make-app.sh` в чистом рабочем дереве тега,
 результат — `build/release/v0.2.0/WireproxyManager.app`. Бандл:
 `local.wireproxy-manager`, версия 0.2.0 (2), arm64, macOS 27 и новее,
-локальная подпись (ad-hoc) с hardened runtime, без entitlements.
+локальная подпись (ad-hoc) с hardened runtime, без entitlements. Тег
+`v0.2.0` — коммит `03df41a`. SHA-256 исполняемого файла:
+`a83ad1238379dd27665982e94335a58dc42babe835e50636288bf764cb009e7c`.
 
 Новое в 0.2.0:
 
